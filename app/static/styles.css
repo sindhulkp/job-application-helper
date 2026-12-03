@@ -1,0 +1,381 @@
+/* Job Application Helper — plain, readable, mobile-friendly. */
+
+:root {
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --text: #1f2933;
+  --muted: #6b7280;
+  --border: #d9d9d6;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --error: #b91c1c;
+  --error-bg: #fef2f2;
+  --mock-bg: #fef3c7;
+  --mock-text: #92400e;
+  --live-bg: #dcfce7;
+  --live-text: #166534;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.topbar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 1rem;
+}
+
+.topbar h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.4rem;
+}
+
+.banner {
+  display: inline-block;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.banner-loading { background: #e5e7eb; color: #374151; }
+.banner-live { background: var(--live-bg); color: var(--live-text); }
+.banner-mock { background: var(--mock-bg); color: var(--mock-text); }
+.banner-error { background: var(--error-bg); color: var(--error); }
+
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+section { margin-bottom: 2rem; }
+
+h2 { font-size: 1.25rem; margin-bottom: 0.5rem; }
+h3 { font-size: 1.05rem; margin-top: 1.25rem; }
+h4 { font-size: 0.95rem; margin-bottom: 0.25rem; }
+
+label { display: block; font-weight: 600; margin: 0.75rem 0 0.25rem; }
+
+input[type="email"],
+input[type="password"],
+input[type="text"],
+input[type="url"],
+input[type="file"],
+select,
+textarea {
+  width: 100%;
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  background: var(--surface);
+}
+
+textarea { resize: vertical; }
+
+button {
+  font: inherit;
+  padding: 0.55rem 1.1rem;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  margin-top: 0.75rem;
+}
+
+button:hover { background: var(--accent-hover); }
+
+button.secondary {
+  background: var(--surface);
+  color: var(--accent);
+}
+
+button.danger {
+  background: var(--surface);
+  color: var(--error);
+  border-color: var(--error);
+}
+
+.button-row { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+
+.error {
+  color: var(--error);
+  background: var(--error-bg);
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  padding: 0.6rem 0.75rem;
+}
+
+.muted { color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.9rem; margin: 0.5rem 0 0; }
+
+.user-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.user-bar p { margin: 0; }
+.user-bar button { margin-top: 0; }
+
+#resume-list { list-style: none; padding: 0; }
+
+#resume-list li {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+#resume-list .resume-name { font-weight: 600; }
+
+#resume-list .resume-skills {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin: 0.25rem 0 0;
+}
+
+#resume-list .resume-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+#resume-list .resume-actions button { margin-top: 0.5rem; padding: 0.35rem 0.8rem; }
+
+#resume-detail {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  margin-top: 1rem;
+}
+
+#resume-detail ul { margin: 0.25rem 0 0.75rem; }
+
+.coming-soon {
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+}
+
+.coming-soon h2 { margin-top: 0; }
+.coming-soon p { color: var(--muted); margin-bottom: 0; }
+
+/* Pipeline strip */
+
+.pipeline {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}
+
+.pipeline-label { font-weight: 600; margin-right: 0.25rem; }
+
+.pipeline ol {
+  display: inline;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.pipeline li { display: inline; }
+.pipeline li + li::before { content: " → "; color: var(--muted); }
+.pipeline a { color: var(--accent); }
+
+/* Demo data tag */
+
+.demo-tag {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: var(--mock-bg);
+  color: var(--mock-text);
+  margin-top: 0.25rem;
+}
+
+/* Tracker */
+
+#tracker-list { list-style: none; padding: 0; }
+
+#tracker-list li {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.application-head {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.application-notes { font-size: 0.95rem; margin: 0.25rem 0 0; }
+
+.status-tag {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.status-applied { background: #e0e7ff; color: #3730a3; }
+.status-interviewing { background: #fef3c7; color: #92400e; }
+.status-offer { background: #dcfce7; color: #166534; }
+.status-rejected { background: #fee2e2; color: #991b1b; }
+
+#tracker-edit {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  margin-top: 1rem;
+}
+
+input[type="date"] {
+  width: 100%;
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  background: var(--surface);
+}
+
+/* Jobs + search results */
+
+#job-list, #search-results { list-style: none; padding: 0; }
+
+#job-list li, #search-results li {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.job-title { font-weight: 600; }
+.job-meta { color: var(--muted); font-size: 0.9rem; margin: 0.25rem 0; }
+.job-snippet { font-size: 0.95rem; margin: 0.25rem 0 0; }
+.job-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.job-actions button { margin-top: 0.5rem; padding: 0.35rem 0.8rem; }
+
+.source-badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: #e0e7ff;
+  color: #3730a3;
+  margin-right: 0.35rem;
+}
+
+.sample-tag {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: var(--mock-bg);
+  color: var(--mock-text);
+}
+
+.live-tag {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: var(--live-bg);
+  color: var(--live-text);
+}
+
+#job-detail {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  margin-top: 1rem;
+}
+
+#job-detail ul { margin: 0.25rem 0 0.75rem; }
+
+.pre-wrap { white-space: pre-wrap; }
+
+/* Match + ATS */
+
+.score { font-size: 2rem; font-weight: 700; margin: 0.25rem 0; }
+
+#match-result, #ats-result, #tailor-result, #cover-result {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  margin-top: 1rem;
+}
+
+#tailor-changes li { margin-bottom: 0.75rem; }
+
+.doc-output {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.75rem;
+  overflow-x: auto;
+  font-size: 0.9rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#match-evidence li { margin-bottom: 0.75rem; }
+
+#match-evidence blockquote {
+  margin: 0.25rem 0 0 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
+  font-style: italic;
+}
+
+#ats-tips li { margin-bottom: 0.75rem; }
+
+details.inspect { margin-top: 1rem; }
+details.inspect summary { cursor: pointer; font-weight: 600; }
+details.inspect pre {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.75rem;
+  overflow-x: auto;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 560px) {
+  .topbar h1 { font-size: 1.2rem; }
+  main { padding: 0.75rem; }
+  .button-row button { flex: 1; }
+}

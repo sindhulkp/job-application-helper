@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Application Helper</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>Job Application Helper</h1>
+  <div id="mode-banner" class="banner banner-loading" role="status">Checking service status&hellip;</div>
+</header>
+
+<main>
+  <p id="global-error" class="error" hidden></p>
+
+  <!-- Auth: shown when not logged in -->
+  <section id="auth-view" hidden>
+    <h2>Welcome</h2>
+    <p>Sign up or log in to manage your resumes and job applications.</p>
+    <form id="auth-form">
+      <label for="auth-email">Email</label>
+      <input id="auth-email" type="email" required autocomplete="email" placeholder="you@example.com">
+      <label for="auth-password">Password</label>
+      <input id="auth-password" type="password" required autocomplete="current-password" minlength="8" placeholder="At least 8 characters">
+      <p id="auth-error" class="error" hidden></p>
+      <div class="button-row">
+        <button id="login-btn" type="submit">Log in</button>
+        <button id="signup-btn" type="button">Sign up</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- App: shown when logged in -->
+  <section id="app-view" hidden>
+    <div class="user-bar">
+      <p>Signed in as <strong id="user-email"></strong></p>
+      <button id="logout-btn" type="button">Log out</button>
+    </div>
+
+    <nav class="pipeline" aria-label="Your application pipeline">
+      <span class="pipeline-label">Your pipeline:</span>
+      <ol>
+        <li><a href="#resumes-section">1. Resume parsed</a></li>
+        <li><a href="#jobs-section">2. Job analysed</a></li>
+        <li><a href="#match-section">3. Match scored</a></li>
+        <li><a href="#tailor-section">4. Tailored CV</a></li>
+        <li><a href="#cover-section">5. Cover letter</a></li>
+        <li><a href="#tracker-section">6. Tracker</a></li>
+      </ol>
+    </nav>
+
+    <section id="resumes-section">
+      <h2>My Resumes</h2>
+
+      <h3>Add a resume</h3>
+      <form id="resume-form">
+        <label for="resume-file">Upload a resume file (PDF or .txt, max 5 MB)</label>
+        <input id="resume-file" type="file" accept=".pdf,.txt,application/pdf,text/plain">
+        <p class="hint">Or paste your resume text below instead of uploading a file.</p>
+        <label for="resume-text">Resume text</label>
+        <textarea id="resume-text" rows="8" placeholder="Paste your resume text here&hellip;"></textarea>
+        <p id="resume-error" class="error" hidden></p>
+        <button id="resume-submit" type="submit">Upload resume</button>
+      </form>
+
+      <h3>Uploaded resumes</h3>
+      <p id="resume-list-empty" class="muted">No resumes yet. Upload one above to get started.</p>
+      <ul id="resume-list"></ul>
+
+      <div id="resume-detail" hidden>
+        <h3>Resume details</h3>
+        <p><strong>File:</strong> <span id="detail-filename"></span></p>
+        <p><strong>Uploaded:</strong> <span id="detail-created"></span></p>
+        <h4>Summary</h4>
+        <p id="detail-summary" class="muted"></p>
+        <h4>Skills</h4>
+        <ul id="detail-skills"></ul>
+        <h4>Experience</h4>
+        <ul id="detail-experience"></ul>
+        <h4>Education</h4>
+        <ul id="detail-education"></ul>
+        <button id="detail-close" type="button">Close details</button>
+      </div>
+    </section>
+
+    <section id="jobs-section">
+      <h2>Jobs</h2>
+
+      <h3>Add a job</h3>
+      <form id="job-form">
+        <label for="job-title">Job title</label>
+        <input id="job-title" type="text" placeholder="e.g. Business Intelligence Developer I">
+        <label for="job-company">Company</label>
+        <input id="job-company" type="text" placeholder="e.g. Northeast Ohio Regional Sewer District">
+        <label for="job-url">Job link (optional)</label>
+        <input id="job-url" type="url" placeholder="https://&hellip;">
+        <p class="hint">Paste a link and the app fetches the posting text. Some boards (LinkedIn, Indeed) block that, so paste the description below instead if the fetch fails.</p>
+        <label for="job-description">Job description</label>
+        <textarea id="job-description" rows="8" placeholder="Paste the job description here&hellip;"></textarea>
+        <p id="job-error" class="error" hidden></p>
+        <button id="job-submit" type="submit">Save job</button>
+      </form>
+
+      <h3>Search job boards</h3>
+      <form id="job-search-form">
+        <label for="search-q">Keywords</label>
+        <input id="search-q" type="text" placeholder="e.g. data analyst">
+        <label for="search-location">Location</label>
+        <input id="search-location" type="text" placeholder="e.g. Cleveland, OH">
+        <label for="search-source">Source</label>
+        <select id="search-source">
+          <option value="">All sources</option>
+          <option>LinkedIn</option>
+          <option>Indeed</option>
+          <option>Glassdoor</option>
+          <option>Dice</option>
+          <option>ZipRecruiter</option>
+          <option>Adzuna</option>
+        </select>
+        <p id="search-status" class="muted" hidden></p>
+        <p id="search-error" class="error" hidden></p>
+        <button id="job-search-submit" type="submit">Search</button>
+      </form>
+      <ul id="search-results"></ul>
+
+      <h3>Saved jobs</h3>
+      <p id="job-list-empty" class="muted">No jobs saved yet. Add one above, or save a search result.</p>
+      <ul id="job-list"></ul>
+
+      <div id="job-detail" hidden>
+        <h3>Job details</h3>
+        <p><strong>Title:</strong> <span id="job-detail-title"></span></p>
+        <p><strong>Company:</strong> <span id="job-detail-company"></span></p>
+        <p id="job-detail-url-wrap"><strong>Link:</strong> <a id="job-detail-url" href="#" target="_blank" rel="noopener">Open posting</a></p>
+        <h4>Summary</h4>
+        <p id="job-detail-summary" class="muted"></p>
+        <h4>Requirements</h4>
+        <ul id="job-detail-requirements"></ul>
+        <h4>Must-haves</h4>
+        <ul id="job-detail-musthaves"></ul>
+        <h4>Keywords</h4>
+        <ul id="job-detail-keywords"></ul>
+        <details>
+          <summary>Full description</summary>
+          <p id="job-detail-description" class="pre-wrap"></p>
+        </details>
+        <button id="job-detail-close" type="button">Close details</button>
+      </div>
+    </section>
+
+    <section id="match-section">
+      <h2>Match &amp; ATS tips</h2>
+      <form id="match-form">
+        <label for="match-resume">Resume</label>
+        <select id="match-resume"></select>
+        <label for="match-job">Job</label>
+        <select id="match-job"></select>
+        <p id="match-error" class="error" hidden></p>
+        <div class="button-row">
+          <button id="match-run" type="submit">Run match</button>
+          <button id="ats-run" type="button" class="secondary">Get ATS tips</button>
+        </div>
+      </form>
+
+      <div id="match-result" hidden>
+        <h3>Match score</h3>
+        <p class="score"><span id="match-score"></span><span class="muted"> / 100</span></p>
+        <h4>Strengths</h4>
+        <ul id="match-strengths"></ul>
+        <h4>Gaps</h4>
+        <ul id="match-gaps"></ul>
+        <h4>Evidence — which resume lines support each requirement</h4>
+        <p class="hint">Every line below is quoted from your resume, word for word.</p>
+        <ul id="match-evidence"></ul>
+        <details class="inspect">
+          <summary>Inspect this step — inputs and outputs</summary>
+          <h5>What went in</h5>
+          <pre id="match-inputs"></pre>
+          <h5>What came out</h5>
+          <pre id="match-output"></pre>
+        </details>
+      </div>
+
+      <div id="ats-result" hidden>
+        <h3>ATS tips</h3>
+        <ul id="ats-tips"></ul>
+        <details class="inspect">
+          <summary>Inspect this step — inputs and outputs</summary>
+          <h5>What went in</h5>
+          <pre id="ats-inputs"></pre>
+          <h5>What came out</h5>
+          <pre id="ats-output"></pre>
+        </details>
+      </div>
+    </section>
+
+    <section id="tailor-section">
+      <h2>Tailored CV</h2>
+      <p class="hint">Rewrites your resume for one job — same facts, reworded and reordered for that posting. It never invents experience, employers, dates, or skills.</p>
+      <form id="tailor-form">
+        <label for="tailor-resume">Resume</label>
+        <select id="tailor-resume"></select>
+        <label for="tailor-job">Job</label>
+        <select id="tailor-job"></select>
+        <p id="tailor-error" class="error" hidden></p>
+        <button id="tailor-run" type="submit">Generate tailored CV</button>
+      </form>
+
+      <div id="tailor-result" hidden>
+        <h3>Your tailored CV</h3>
+        <pre id="tailor-cv" class="pre-wrap doc-output"></pre>
+        <h4>What changed — and why</h4>
+        <ul id="tailor-changes"></ul>
+        <details class="inspect">
+          <summary>Inspect this step — inputs and outputs</summary>
+          <h5>What went in</h5>
+          <pre id="tailor-inputs"></pre>
+          <h5>What came out</h5>
+          <pre id="tailor-output"></pre>
+        </details>
+      </div>
+    </section>
+
+    <section id="cover-section">
+      <h2>Cover letter</h2>
+      <p class="hint">A short letter for one resume and one job, grounded only in what your resume actually shows.</p>
+      <form id="cover-form">
+        <label for="cover-resume">Resume</label>
+        <select id="cover-resume"></select>
+        <label for="cover-job">Job</label>
+        <select id="cover-job"></select>
+        <label for="cover-tone">Tone</label>
+        <select id="cover-tone">
+          <option value="professional">Professional</option>
+          <option value="friendly">Friendly</option>
+          <option value="concise">Concise</option>
+        </select>
+        <p id="cover-error" class="error" hidden></p>
+        <button id="cover-run" type="submit">Generate cover letter</button>
+      </form>
+
+      <div id="cover-result" hidden>
+        <h3>Your cover letter</h3>
+        <pre id="cover-letter" class="pre-wrap doc-output"></pre>
+        <details class="inspect">
+          <summary>Inspect this step — inputs and outputs</summary>
+          <h5>What went in</h5>
+          <pre id="cover-inputs"></pre>
+          <h5>What came out</h5>
+          <pre id="cover-output"></pre>
+        </details>
+      </div>
+    </section>
+
+    <section id="tracker-section">
+      <h2>Tracker</h2>
+      <p class="hint">Every application, its status, deadline, and notes — in one place.</p>
+
+      <h3>Add an application</h3>
+      <form id="tracker-form">
+        <label for="tracker-job">Job (optional — leave blank for a standalone application)</label>
+        <select id="tracker-job"></select>
+        <label for="tracker-resume">Resume used (optional)</label>
+        <select id="tracker-resume"></select>
+        <label for="tracker-status">Status</label>
+        <select id="tracker-status">
+          <option value="applied">Applied</option>
+          <option value="interviewing">Interviewing</option>
+          <option value="offer">Offer</option>
+          <option value="rejected">Rejected</option>
+        </select>
+        <label for="tracker-deadline">Deadline (optional)</label>
+        <input id="tracker-deadline" type="date">
+        <label for="tracker-notes">Notes (optional)</label>
+        <textarea id="tracker-notes" rows="3" placeholder="e.g. Recruiter call on Thursday; follow up if no reply by Friday&hellip;"></textarea>
+        <p id="tracker-error" class="error" hidden></p>
+        <button id="tracker-submit" type="submit">Add to tracker</button>
+      </form>
+
+      <h3>Your applications</h3>
+      <label for="tracker-filter">Show</label>
+      <select id="tracker-filter">
+        <option value="">All statuses</option>
+        <option value="applied">Applied</option>
+        <option value="interviewing">Interviewing</option>
+        <option value="offer">Offer</option>
+        <option value="rejected">Rejected</option>
+      </select>
+      <p id="tracker-list-empty" class="muted">No applications tracked yet. Add one above, or load the demo data to see how it looks.</p>
+      <ul id="tracker-list"></ul>
+      <p id="tracker-list-error" class="error" hidden></p>
+
+      <div id="tracker-edit" hidden>
+        <h3>Edit application</h3>
+        <form id="tracker-edit-form">
+          <label for="tracker-edit-status">Status</label>
+          <select id="tracker-edit-status">
+            <option value="applied">Applied</option>
+            <option value="interviewing">Interviewing</option>
+            <option value="offer">Offer</option>
+            <option value="rejected">Rejected</option>
+          </select>
+          <label for="tracker-edit-deadline">Deadline</label>
+          <input id="tracker-edit-deadline" type="date">
+          <label for="tracker-edit-notes">Notes</label>
+          <textarea id="tracker-edit-notes" rows="3"></textarea>
+          <p id="tracker-edit-error" class="error" hidden></p>
+          <div class="button-row">
+            <button id="tracker-edit-save" type="submit">Save changes</button>
+            <button id="tracker-edit-cancel" type="button" class="secondary">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section id="demo-section">
+      <h2>Demo data</h2>
+      <p class="hint">Trying the app out? Load a demo resume and three demo jobs — data-analyst and BI roles like the ones in a real job search, including a real NEORSD posting. They go into your account only, and every demo row is labelled "Demo data".</p>
+      <div class="button-row">
+        <button id="demo-seed-btn" type="button">Load demo data</button>
+        <button id="demo-clear-btn" type="button" class="secondary">Remove demo data</button>
+      </div>
+      <p id="demo-status" class="muted" hidden></p>
+      <p id="demo-error" class="error" hidden></p>
+    </section>
+  </section>
+</main>
+
+<script src="app.js"></script>
+<footer>
+  <p>Job Application Helper &middot; Built by Sindhuja Lakkapally</p>
+</footer>
+</body>
+</html>
