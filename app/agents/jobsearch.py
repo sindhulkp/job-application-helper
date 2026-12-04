@@ -18,17 +18,17 @@ never committed or hardcoded.
   which is what labels each result by its board.
 - Dice: there is NO public official API for Dice jobs. Third-party
   scraper services sell Dice data, but they are not official access
-  and this app does not use them. In live mode Dice is reported
-  "unavailable"; the fallback is the job-link paste (US28) and the
-  sample listings in mock mode.
+  and this app does not use them. Dice is always reported
+  "unavailable"; the fallback is the job-link paste.
 - LinkedIn and Indeed block direct scraping of their sites (login
   walls, bot detection). They are only reachable here through an
   aggregator API such as JSearch — this app never scrapes them, and
   the code says so honestly.
 
-With no provider key set, search returns clearly-labelled sample
-listings (mock mode for jobs) modelled on real postings. A provider
-failure is a clean empty result for that board, never a crash.
+With no provider key set, search returns an empty result list and
+every source reports "unavailable" with a plain-words reason. A
+provider failure is a clean empty result for that board, never a
+crash, and search never invents listings.
 """
 
 import os
@@ -60,7 +60,18 @@ def _http_client() -> httpx.Client:
     )
 
 
-def _normalise(title, company, location, salary, url, source, snippet) -> dict:
+def _infer_arrangement(text: str) -> str:
+    lowered = (text or "").lower()
+    if "remote" in lowered:
+        return "Remote"
+    if "hybrid" in lowered:
+        return "Hybrid"
+    return "On-site"
+
+
+def _normalise(title, company, location, salary, url, source, snippet,
+               posted_at=None, employment_type=None,
+               work_arrangement=None) -> dict:
     return {
         "title": (title or "").strip() or "Job posting",
         "company": (company or "").strip() or "Company not listed",
@@ -69,6 +80,10 @@ def _normalise(title, company, location, salary, url, source, snippet) -> dict:
         "url": (url or "").strip(),
         "source": source,
         "snippet": (snippet or "").strip(),
+        "posted_at": (posted_at or "").strip() or None,
+        "employment_type": (employment_type or "").strip() or None,
+        "work_arrangement": work_arrangement
+        or _infer_arrangement(f"{location} {snippet}"),
     }
 
 
@@ -131,6 +146,8 @@ def _adzuna_search(query: str, location: str, limit: int) -> list:
             url=item.get("redirect_url"),
             source="Adzuna",
             snippet=item.get("description"),
+            posted_at=item.get("created"),
+            employment_type=item.get("contract_type"),
         ))
     return results
 
@@ -181,89 +198,51 @@ def _jsearch_search(query: str, location: str, limit: int) -> list:
             url=item.get("job_apply_link"),
             source=source,
             snippet=item.get("job_description"),
+            posted_at=item.get("job_posted_at_datetime_utc"),
+            employment_type=item.get("job_employment_type"),
+            work_arrangement=(
+                "Remote" if item.get("job_is_remote") else None
+            ),
         ))
     return results
 
 
-# --- sample listings (mock mode for jobs) ------------------------------------
-# Realistic listings modelled on real public postings of the kind she
-# applies to. They are labelled "sample" everywhere they appear; the
-# NEORSD figures below are the real figures from that public posting.
+# --- source statuses -------------------------------------------------------
+# Sprint 5: search never invents listings. With no provider key, every
+# source reports "unavailable" with a plain-words reason and the
+# result list is empty. The demo seed (clearly labelled demo data in
+# the user's own account) is the only sample data in the app, and it
+# is never mixed into search results.
 
-_SAMPLE_LISTINGS = [
-    {
-        "title": "Business Intelligence Developer I",
-        "company": "Northeast Ohio Regional Sewer District (NEORSD)",
-        "location": "Cleveland, OH (Hybrid)",
-        "salary": "$72,700–$90,875 a year",
-        "url": "https://www.indeed.com/jobs?q=business+intelligence+developer&l=Cleveland%2C+OH",
-        "source": "Indeed",
-        "snippet": "Build Power BI dashboards and semantic models, write SQL and ETL for enterprise data, and support reporting for operations and finance teams. Requires 2+ years of BI or data experience, Power BI and DAX, SQL, and ETL tools; Power Apps, Salesforce, and Oracle a plus.",
-    },
-    {
-        "title": "Data Analyst",
-        "company": "Progressive Insurance",
-        "location": "Cleveland, OH (Remote)",
-        "salary": "$65,000–$85,000 a year",
-        "url": "https://www.linkedin.com/jobs/search?keywords=Data%20Analyst&location=Cleveland%2C%20OH",
-        "source": "LinkedIn",
-        "snippet": "Analyze claims and customer data, build Tableau dashboards for business partners, and present findings that shape pricing and product decisions. Requires SQL, Excel, Tableau or Power BI, and strong communication skills.",
-    },
-    {
-        "title": "Business Intelligence Analyst I",
-        "company": "TK Elevator",
-        "location": "Atlanta, GA (Hybrid)",
-        "salary": "$75,000–$95,000 a year",
-        "url": "https://www.glassdoor.com/Job/atlanta-business-intelligence-analyst-jobs-SRCH_IL.0,7_IC1155581_KO8,37.htm",
-        "source": "Glassdoor",
-        "snippet": "Develop BI reports and dashboards, automate recurring reporting with Power BI and SQL, and partner with operations teams on KPI definitions. Requires 2+ years of BI experience, Power BI, DAX, and SQL.",
-    },
-    {
-        "title": "Business Data Analyst",
-        "company": "Ringside Talent",
-        "location": "Cleveland, OH (On-site)",
-        "salary": "$100,000–$120,000 a year",
-        "url": "https://www.dice.com/jobs?q=business+data+analyst&location=Cleveland%2C+OH",
-        "source": "Dice",
-        "snippet": "Support a Cleveland client with data analysis, dashboard builds, and ad-hoc reporting. Requires strong SQL and Python, Power BI or Tableau, and experience turning business questions into analysis. On-site role.",
-    },
-    {
-        "title": "Data Analyst, Fraud Risk",
-        "company": "Coinbase",
-        "location": "Remote (US)",
-        "salary": "$95,000–$125,000 a year",
-        "url": "https://www.ziprecruiter.com/Jobs--in-Cleveland,OH?search=data+analyst",
-        "source": "ZipRecruiter",
-        "snippet": "Analyze fraud risk signals, build executive dashboards, and define KPIs with product and risk partners. Requires SQL, Python, dashboarding in a modern BI tool, and experience with fraud or risk data.",
-    },
-    {
-        "title": "Junior Data Analyst",
-        "company": "KeyBank",
-        "location": "Cleveland, OH (Hybrid)",
-        "salary": "$55,000–$70,000 a year",
-        "url": "https://www.indeed.com/jobs?q=junior+data+analyst&l=Cleveland%2C+OH",
-        "source": "Indeed",
-        "snippet": "Entry-level analyst role supporting the data team: clean and validate data, build Excel and Power BI reports, and document data definitions. Requires SQL, Excel, and a degree in a quantitative field or equivalent experience.",
-    },
-]
+_SOURCE_UNAVAILABLE = {
+    "LinkedIn": "No JSearch key set — LinkedIn is only reachable through the JSearch aggregator.",
+    "Indeed": "No JSearch key set — Indeed is only reachable through the JSearch aggregator.",
+    "Glassdoor": "No JSearch key set — Glassdoor is only reachable through the JSearch aggregator.",
+    "Dice": "Dice has no public official API, so it cannot be searched.",
+    "ZipRecruiter": "No JSearch key set — ZipRecruiter is only reachable through the JSearch aggregator.",
+    "Adzuna": "No Adzuna app id/key set.",
+}
 
 
-def _sample_listings(query: str, location: str) -> list:
-    """Sample listings filtered loosely by query words and location."""
-    query_words = [w.lower() for w in (query or "").split() if len(w) > 2]
-    location = (location or "").strip().lower()
-    out = []
-    for item in _SAMPLE_LISTINGS:
-        haystack = " ".join(
-            [item["title"], item["company"], item["location"], item["snippet"]]
-        ).lower()
-        if query_words and not any(w in haystack for w in query_words):
-            continue
-        if location:
-            loc_words = [w for w in location.replace(",", " ").split() if len(w) > 2]
-            if loc_words and not any(w in item["location"].lower() for w in loc_words):
-                continue
-        out.append(dict(item))
+def source_statuses() -> dict:
+    """Per-source status with a reason: {name: {status, detail}}."""
+    has_adzuna = bool(os.environ.get("ADZUNA_APP_ID")
+                      and os.environ.get("ADZUNA_APP_KEY"))
+    has_jsearch = bool(os.environ.get("JSEARCH_API_KEY"))
+    out = {}
+    for name in SOURCES:
+        if name == "Adzuna":
+            available = has_adzuna
+        elif name == "Dice":
+            available = False
+        else:
+            available = has_jsearch
+        if available:
+            out[name] = {"status": "live",
+                         "detail": "Provider key is set."}
+        else:
+            out[name] = {"status": "unavailable",
+                         "detail": _SOURCE_UNAVAILABLE[name]}
     return out
 
 
@@ -273,8 +252,11 @@ def search_jobs(query: str = "", location: str = "", filters: dict | None = None
     """Search job boards.
 
     Returns (results, sources): results are normalised dicts
-    {title, company, location, salary, url, source, snippet}; sources
-    maps each board (plus Adzuna) to "live" | "sample" | "unavailable".
+    {title, company, location, salary, url, source, snippet,
+    posted_at, employment_type, work_arrangement}; sources maps each
+    board (plus Adzuna) to "live" | "unavailable". With no provider
+    key set, results are empty — search never returns sample or
+    invented listings.
     """
     query = (query or "").strip()
     location = (location or "").strip()
@@ -285,27 +267,20 @@ def search_jobs(query: str = "", location: str = "", filters: dict | None = None
                       and os.environ.get("ADZUNA_APP_KEY"))
     has_jsearch = bool(os.environ.get("JSEARCH_API_KEY"))
 
-    if not has_adzuna and not has_jsearch:
-        # Mock mode for jobs: sample listings, honestly labelled.
-        results = _sample_listings(query, location)
-        for name in BOARDS:
-            sources[name] = "sample"
-        sources["Adzuna"] = "unavailable"
-    else:
-        results = []
-        if has_jsearch:
-            js_results = _jsearch_search(query, location, RESULTS_PER_SEARCH)
-            results.extend(js_results)
-            for item in js_results:
-                if item["source"] in sources:
-                    sources[item["source"]] = "live"
-        if has_adzuna:
-            az_results = _adzuna_search(query, location, RESULTS_PER_SEARCH)
-            results.extend(az_results)
-            if az_results:
-                sources["Adzuna"] = "live"
-        # Dice has no public official API, so in live mode it stays
-        # "unavailable" — the job-link paste is its fallback.
+    results = []
+    if has_jsearch:
+        js_results = _jsearch_search(query, location, RESULTS_PER_SEARCH)
+        results.extend(js_results)
+        for item in js_results:
+            if item["source"] in sources:
+                sources[item["source"]] = "live"
+    if has_adzuna:
+        az_results = _adzuna_search(query, location, RESULTS_PER_SEARCH)
+        results.extend(az_results)
+        if az_results:
+            sources["Adzuna"] = "live"
+    # Dice has no public official API, so it stays "unavailable" —
+    # the job-link paste is its fallback.
 
     if source_filter and source_filter.lower() != "all":
         wanted = source_filter.strip()

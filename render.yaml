@@ -5,6 +5,9 @@
 # LLM_API_KEY is left unset here (sync: false): without it the service
 # runs in mock mode, which works fine for a demo. Set the key in the
 # Render dashboard (Environment) to switch to live Gemini answers.
+# The job-board keys are optional and also left unset: without them
+# search reports every board as unavailable instead of inventing
+# listings. Set them in the dashboard to search live boards.
 # Note: the free tier has no persistent disk, so the SQLite database
 # resets when the service redeploys. See README.md.
 services:
@@ -15,4 +18,10 @@ services:
     healthCheckPath: /health
     envVars:
       - key: LLM_API_KEY
+        sync: false
+      - key: ADZUNA_APP_ID
+        sync: false
+      - key: ADZUNA_APP_KEY
+        sync: false
+      - key: JSEARCH_API_KEY
         sync: false

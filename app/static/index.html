@@ -19,15 +19,61 @@
   <section id="auth-view" hidden>
     <h2>Welcome</h2>
     <p>Sign up or log in to manage your resumes and job applications.</p>
+    <div class="auth-tabs" role="tablist" aria-label="Sign in or sign up">
+      <button id="tab-signin" type="button" class="auth-tab active" role="tab" aria-selected="true">Sign in</button>
+      <button id="tab-signup" type="button" class="auth-tab" role="tab" aria-selected="false">Sign up</button>
+    </div>
     <form id="auth-form">
+      <div id="auth-name-wrap" hidden>
+        <label for="auth-name">Full name</label>
+        <input id="auth-name" type="text" autocomplete="name" placeholder="e.g. Sindhuja Lakkapally">
+      </div>
       <label for="auth-email">Email</label>
       <input id="auth-email" type="email" required autocomplete="email" placeholder="you@example.com">
       <label for="auth-password">Password</label>
-      <input id="auth-password" type="password" required autocomplete="current-password" minlength="8" placeholder="At least 8 characters">
+      <div class="password-field">
+        <input id="auth-password" type="password" required autocomplete="current-password" minlength="8" placeholder="At least 8 characters">
+        <button id="toggle-password" type="button" class="secondary password-toggle" aria-label="Show password">Show</button>
+      </div>
+      <div id="auth-confirm-wrap" hidden>
+        <label for="auth-confirm">Confirm password</label>
+        <div class="password-field">
+          <input id="auth-confirm" type="password" autocomplete="new-password" minlength="8" placeholder="Repeat your password">
+          <button id="toggle-confirm" type="button" class="secondary password-toggle" aria-label="Show password">Show</button>
+        </div>
+      </div>
       <p id="auth-error" class="error" hidden></p>
       <div class="button-row">
-        <button id="login-btn" type="submit">Log in</button>
+        <button id="login-btn" type="submit">Sign in</button>
         <button id="signup-btn" type="button">Sign up</button>
+      </div>
+      <p><button id="forgot-link" type="button" class="link-button">Forgot password?</button></p>
+    </form>
+    <form id="forgot-form" hidden>
+      <h3>Reset your password</h3>
+      <p class="hint">Enter the email on your account. If it is registered, a reset link is created. This app has no email service, so the reset link is only available in dev mode — see the README for details.</p>
+      <label for="forgot-email">Email</label>
+      <input id="forgot-email" type="email" required autocomplete="email" placeholder="you@example.com">
+      <p id="forgot-error" class="error" hidden></p>
+      <p id="forgot-status" class="muted" hidden></p>
+      <div class="button-row">
+        <button id="forgot-submit" type="submit">Send reset link</button>
+        <button id="forgot-cancel" type="button" class="secondary">Back to sign in</button>
+      </div>
+    </form>
+    <form id="reset-form" hidden>
+      <h3>Choose a new password</h3>
+      <label for="reset-token">Reset code</label>
+      <input id="reset-token" type="text" required placeholder="Paste the reset code from your reset link">
+      <label for="reset-password">New password</label>
+      <input id="reset-password" type="password" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters">
+      <label for="reset-confirm">Confirm new password</label>
+      <input id="reset-confirm" type="password" required minlength="8" autocomplete="new-password" placeholder="Repeat your new password">
+      <p id="reset-error" class="error" hidden></p>
+      <p id="reset-status" class="muted" hidden></p>
+      <div class="button-row">
+        <button id="reset-submit" type="submit">Reset password</button>
+        <button id="reset-cancel" type="button" class="secondary">Back to sign in</button>
       </div>
     </form>
   </section>
@@ -38,6 +84,18 @@
       <p>Signed in as <strong id="user-email"></strong></p>
       <button id="logout-btn" type="button">Log out</button>
     </div>
+
+    <nav class="sidebar" aria-label="Main navigation">
+      <a href="#dashboard-section">Dashboard</a>
+      <a href="#onboarding-section">Onboarding</a>
+      <a href="#resumes-section">Resumes</a>
+      <a href="#jobs-section">Jobs</a>
+      <a href="#match-section">Match &amp; ATS</a>
+      <a href="#tailor-section">Tailored CV</a>
+      <a href="#cover-section">Cover letter</a>
+      <a href="#tracker-section">Tracker</a>
+      <a href="#profile-section">Profile</a>
+    </nav>
 
     <nav class="pipeline" aria-label="Your application pipeline">
       <span class="pipeline-label">Your pipeline:</span>
@@ -51,13 +109,130 @@
       </ol>
     </nav>
 
+    <section id="dashboard-section">
+      <h2>Job Dashboard</h2>
+      <p class="hint">Jobs found for you by the multi-agent search, scored against your latest resume. Scores are estimated compatibility, not guaranteed ATS scores or hiring probabilities.</p>
+      <p id="dashboard-needs" class="muted" hidden>Finish onboarding first: upload a resume and pick at least one preferred role, then come back here.</p>
+      <div id="dashboard-role-tabs" class="role-tabs" role="tablist" aria-label="Preferred roles"></div>
+      <form id="dashboard-filters">
+        <div class="filter-grid">
+          <div>
+            <label for="filter-location">Location</label>
+            <input id="filter-location" type="text" placeholder="e.g. Cleveland, OH">
+          </div>
+          <div>
+            <label for="filter-employment">Employment type</label>
+            <select id="filter-employment">
+              <option value="">Any</option>
+              <option>Full-time</option>
+              <option>Internship</option>
+              <option>Contract</option>
+            </select>
+          </div>
+          <div>
+            <label for="filter-arrangement">Work arrangement</label>
+            <select id="filter-arrangement">
+              <option value="">Any</option>
+              <option>Remote</option>
+              <option>Hybrid</option>
+              <option>On-site</option>
+            </select>
+          </div>
+          <div>
+            <label for="filter-min-match">Minimum match %</label>
+            <input id="filter-min-match" type="number" min="0" max="100" step="5" placeholder="e.g. 70">
+          </div>
+          <div>
+            <label for="filter-source">Source</label>
+            <select id="filter-source">
+              <option value="">All sources</option>
+              <option>LinkedIn</option>
+              <option>Indeed</option>
+              <option>Glassdoor</option>
+              <option>Dice</option>
+              <option>ZipRecruiter</option>
+              <option>Adzuna</option>
+              <option>Portal</option>
+            </select>
+          </div>
+          <div>
+            <label for="filter-posted-after">Posted after</label>
+            <input id="filter-posted-after" type="date">
+          </div>
+          <div>
+            <label for="filter-sort">Sort by</label>
+            <select id="filter-sort">
+              <option value="match">Highest match</option>
+              <option value="recent">Most recently posted</option>
+            </select>
+          </div>
+        </div>
+        <div class="button-row">
+          <button id="dashboard-refresh" type="submit">Refresh jobs</button>
+        </div>
+      </form>
+      <p id="dashboard-loading" class="muted" hidden>Searching job boards&hellip; agents are running in parallel.</p>
+      <p id="dashboard-error" class="error" hidden></p>
+      <p id="dashboard-status" class="muted" hidden></p>
+      <ul id="dashboard-source-status"></ul>
+      <p id="dashboard-empty" class="muted" hidden>No jobs found for this search. Try a different role, a wider location, or a lower minimum match — or check the source statuses above: a board may be unavailable because no API key is set.</p>
+      <ul id="dashboard-results"></ul>
+    </section>
+
+    <section id="onboarding-section">
+      <h2>Onboarding — your job preferences</h2>
+      <p class="hint">Saved to your account, so you never enter the same information twice. You can change any of this later, and replace your resume without creating a new account.</p>
+      <p id="onboarding-status" class="muted" hidden></p>
+      <p id="onboarding-error" class="error" hidden></p>
+
+      <h3>Step 1 — Resume</h3>
+      <p class="hint">Upload your resume (PDF or DOCX, max 5 MB) in the Resumes section below, or paste it there. The latest one is used for matching.</p>
+      <p id="onboarding-resume-status" class="muted">No resume uploaded yet.</p>
+
+      <h3>Step 2 — Preferred locations &amp; work arrangement</h3>
+      <label for="onb-location-input">Add a location</label>
+      <div class="button-row">
+        <input id="onb-location-input" type="text" placeholder="e.g. Cleveland, OH or Remote (US)">
+        <button id="onb-location-add" type="button" class="secondary">Add location</button>
+      </div>
+      <ul id="onb-locations" class="chip-list"></ul>
+      <fieldset>
+        <legend>Work arrangement (pick any)</legend>
+        <label class="check"><input type="checkbox" class="onb-arrangement" value="Remote"> Remote</label>
+        <label class="check"><input type="checkbox" class="onb-arrangement" value="Hybrid"> Hybrid</label>
+        <label class="check"><input type="checkbox" class="onb-arrangement" value="On-site"> On-site</label>
+      </fieldset>
+
+      <h3>Step 3 — Employment type</h3>
+      <fieldset>
+        <legend>Employment type (pick any)</legend>
+        <label class="check"><input type="checkbox" class="onb-employment" value="Full-time"> Full-time</label>
+        <label class="check"><input type="checkbox" class="onb-employment" value="Internship"> Internship</label>
+        <label class="check"><input type="checkbox" class="onb-employment" value="Contract"> Contract</label>
+      </fieldset>
+
+      <h3>Step 4 — Preferred job roles</h3>
+      <p class="hint">Suggestions change with the employment types you pick above. You can also type any role.</p>
+      <div id="onb-role-suggestions" class="chip-list"></div>
+      <label for="onb-role-input">Add a role</label>
+      <div class="button-row">
+        <input id="onb-role-input" type="text" placeholder="e.g. Agentic AI Engineer">
+        <button id="onb-role-add" type="button" class="secondary">Add role</button>
+      </div>
+      <ul id="onb-roles" class="chip-list"></ul>
+
+      <div class="button-row">
+        <button id="onboarding-save" type="button">Save preferences</button>
+      </div>
+    </section>
+
     <section id="resumes-section">
       <h2>My Resumes</h2>
 
       <h3>Add a resume</h3>
       <form id="resume-form">
-        <label for="resume-file">Upload a resume file (PDF or .txt, max 5 MB)</label>
-        <input id="resume-file" type="file" accept=".pdf,.txt,application/pdf,text/plain">
+        <label for="resume-file">Upload a resume file (PDF, DOCX, or .txt, max 5 MB)</label>
+        <input id="resume-file" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain">
         <p class="hint">Or paste your resume text below instead of uploading a file.</p>
         <label for="resume-text">Resume text</label>
         <textarea id="resume-text" rows="8" placeholder="Paste your resume text here&hellip;"></textarea>
@@ -315,6 +490,24 @@
       </div>
     </section>
 
+    <section id="profile-section">
+      <h2>Profile</h2>
+      <form id="profile-form">
+        <label for="profile-name">Full name</label>
+        <input id="profile-name" type="text" autocomplete="name">
+        <label for="profile-email">Email</label>
+        <input id="profile-email" type="email" autocomplete="email">
+        <p id="profile-error" class="error" hidden></p>
+        <p id="profile-status" class="muted" hidden></p>
+        <button id="profile-save" type="submit">Save profile</button>
+      </form>
+      <h3>Delete your account</h3>
+      <p class="hint">This deletes your account, resume, jobs, preferences, and tracker entries. It cannot be undone.</p>
+      <p id="account-error" class="error" hidden></p>
+      <button id="account-delete" type="button" class="danger">Delete my account</button>
+      <button id="account-delete-confirm" type="button" class="danger" hidden>Yes, delete everything</button>
+    </section>
+
     <section id="demo-section">
       <h2>Demo data</h2>
       <p class="hint">Trying the app out? Load a demo resume and three demo jobs — data-analyst and BI roles like the ones in a real job search, including a real NEORSD posting. They go into your account only, and every demo row is labelled "Demo data".</p>
@@ -329,6 +522,7 @@
 </main>
 
 <script src="/static/app.js"></script>
+<script src="/static/sprint5.js"></script>
 <footer>
   <p>Job Application Helper &middot; Built by Sindhuja Lakkapally</p>
 </footer>

@@ -22,7 +22,14 @@ def test_full_flow_in_mock_mode(client):
 
     search = client.get("/api/jobs/search", params={"q": "data analyst"})
     assert search.status_code == 200
-    assert search.json()["results"], "search should return sample listings"
+    # Sprint 5: with no provider key, search returns no listings and
+    # every source reports unavailable — never sample listings.
+    assert search.json()["results"] == []
+    assert search.json()["sources"] == {
+        name: "unavailable" for name in
+        ("LinkedIn", "Indeed", "Glassdoor", "Dice", "ZipRecruiter", "Adzuna")
+    }
+    assert search.json()["source_details"]["Dice"]["status"] == "unavailable"
 
     pair = {"resume_id": resume["id"], "job_id": job["id"]}
 

@@ -15,23 +15,23 @@ with a clearly-labelled mock mode when no key is set.
 
 ## Epics and stories
 
-### E1 — Accounts & security (S1)
-- [ ] US1 Sign up with email + password (bcrypt, cost 12); log in; log out; session cookie (httpOnly, SameSite=Lax).
-- [ ] US2 A user only ever sees their own resumes, jobs, analyses, applications. Every query filters by the session user. Proven by an isolation test.
-- [ ] US3 Upload size limit 5 MB; only PDF or plain text accepted; anything else rejected with a clear error.
+### E1 — Accounts & security (S1, extended S5)
+- [x] US1 Sign up with email + password (bcrypt, cost 12); log in; log out; session cookie (httpOnly, SameSite=Lax). S5: full name on sign-up, minimum 8 characters, confirm password, show/hide password, forgot-password link with secure token-based recovery (hashed token, 1-hour expiry, single-use; dev/demo only without an email service — see README).
+- [x] US2 A user only ever sees their own resumes, jobs, analyses, applications. Every query filters by the session user. Proven by an isolation test.
+- [x] US3 Upload size limit 5 MB; only PDF, DOCX, or plain text accepted (DOCX added S5); anything else rejected with a clear error.
 
-### E2 — Resume (S1)
-- [ ] US4 Upload a resume as PDF (text extracted server-side) or paste text. Extract skills, experience, education, and a short summary. Store raw text + parsed JSON.
-- [ ] US5 List my resumes, view one, delete one.
+### E2 — Resume (S1, extended S5)
+- [x] US4 Upload a resume as PDF (text extracted server-side) or paste text. Extract skills, experience, education, and a short summary. Store raw text + parsed JSON. S5: DOCX upload added; parser also extracts certifications and projects; a resume can be replaced without creating a new account.
+- [x] US5 List my resumes, view one, delete one.
 
 ### E3 — Job intake (S2)
 - [ ] US6 Paste a job description; extract requirements, must-haves, keywords, and a summary.
 - [ ] US7 Give a job link; fetch the page and extract the posting text (timeout 10s, size cap, plain-text extraction; failures reported clearly, never a crash).
 - [ ] US8 List my jobs, view one, delete one.
 
-### E4 — Matching & ATS (S2)
-- [ ] US9 Match score 0–100 for a resume vs a job, plus gaps and evidence (which resume lines support which requirement).
-- [ ] US10 ATS tips specific to this resume vs this job (keywords missing, format, length, action verbs).
+### E4 — Matching & ATS (S2, reworked S5)
+- [x] US9 Match score 0–100 for a resume vs a job, plus gaps and evidence (which resume lines support which requirement). S5: explainable weighted score — skills 40%, experience 25%, responsibilities 20%, education + certifications 10%, preferred qualifications 5% — with a per-component breakdown, matching/missing skills, categories (Excellent/Strong/Good/Moderate/Low), and a written explanation; labelled as estimated compatibility, not a guaranteed ATS score.
+- [x] US10 ATS tips specific to this resume vs this job (keywords missing, format, length, action verbs).
 
 ### E5 — Tailored documents (S3)
 - [ ] US11 Tailored CV: same facts as the original resume, reworded and reordered for this job. Never invent experience, employers, dates or skills.
@@ -63,12 +63,19 @@ with a clearly-labelled mock mode when no key is set.
 - [ ] US26 Use legitimate access only: official APIs or feeds (for example Adzuna's free-tier API or a jobs aggregator API such as JSearch that covers LinkedIn/Indeed/Glassdoor/ZipRecruiter; Dice's API where available). API keys come from env vars only, never committed, never hardcoded.
 - [ ] US27 No scraping of login-walled pages; no bypassing bot walls, logins, or ToS restrictions. LinkedIn and Indeed block direct scraping — say so honestly in code comments and docs, and do not pretend otherwise.
 - [ ] US28 The job-link paste input is the always-working fallback: a user pastes any job URL and the app fetches/parses the posting text where the page allows it, or lets them paste the description text manually.
-- [ ] US29 Seed the demo with realistic listings that look like they came from those boards (labelled as sample data), so the tracker and matching flow feel real before any API key is added.
+- [x] US29 Seed the demo with realistic listings that look like they came from those boards (labelled as sample data), so the tracker and matching flow feel real before any API key is added. S5 change: search no longer returns sample listings at all — with no key it returns empty results with per-source statuses. The demo seed (clearly labelled "Demo data" in the user's own account) is the only sample data left, and it is never mixed into search results.
 
 ### E8 — Quality, packaging, deploy (S4)
 - [ ] US17 pytest suite: matching logic, auth isolation (user A cannot see user B's data), mock-mode end-to-end flow. All green before done.
 - [ ] US18 Dockerfile + render.yaml so Render can deploy it (sunshine deploys it herself — see README).
 - [ ] US19 README: what it is, how to run locally, how to deploy on Render, how to set the Gemini key, mock vs live mode.
+
+### E14 — Sprint 5 enhancements (S5)
+- [x] US30 Onboarding: after sign-in, a 4-step flow — resume upload (PDF/DOCX), preferred locations (multiple) + Remote/Hybrid/On-site, employment types (Full-time/Internship/Contract, multi-select), preferred job roles with suggestions that change with the employment types (free text also allowed). All preferences saved per user and prefilled on return; editable later from the Onboarding and Profile sections.
+- [x] US31 Multi-agent discovery: an Orchestrator loads the user's resume + preferences, fans the search out to LinkedIn, Indeed, Glassdoor, ZipRecruiter, Dice, and Company Career Portal agents in parallel, then runs Resume Matching and Verification/QC agents and consolidates the results. Legitimate APIs/feeds only (Adzuna, JSearch); Dice always reports unavailable (no public API); no scraping, no fabricated listings.
+- [x] US32 Personalized dashboard: one tab per preferred job role; job cards with title, company, location, employment type, work arrangement, posting date when available, description, match score + category + breakdown, matching/missing skills, source, and a verified "Apply now" link. Filters (role, location, employment type, work arrangement, minimum match, source, posting date) and sorting (highest match, most recently posted); "Refresh jobs" re-runs the orchestrator. Loading indicators, meaningful errors, and empty states including "source unavailable".
+- [x] US33 Profile management: update full name/email, replace the resume, update preferences, delete a resume, delete the whole account (with confirmation, irreversible), secure logout. Navigation sidebar; responsive layout for desktop, tablet, and mobile; color-coded match percentages.
+- [x] US34 Password recovery: forgot-password link, secure token-based reset (hashed token, 1-hour expiry, single-use, sessions revoked). Honest limit documented: there is no email service, so without SMTP the reset link is only available in dev mode (`APP_RESET_TOKEN_IN_RESPONSE=1`); no email service is invented.
 
 ## Non-goals (do not build)
 - Actually submitting applications to job boards.

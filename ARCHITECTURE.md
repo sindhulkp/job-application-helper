@@ -27,15 +27,18 @@ job-application-helper/
     llm.py           # complete(system, user, json_mode) -> str; live vs mock
     agents/
       __init__.py
-      resume.py      # parse resume text -> skills/experience/education
+      resume.py      # parse resume text -> skills/experience/education/certifications/projects
       jobs.py        # extract JD; fetch URL -> posting text
-      matcher.py     # score + gaps + evidence
+      jobsearch.py   # Adzuna + JSearch provider layer, per-source statuses
+      discovery.py   # Sprint 5: orchestrator + search/matching/verification agents
+      matcher.py     # weighted explainable score + gaps + evidence
       ats.py         # ATS tips
       tailor.py      # tailored CV (never invent facts)
       cover.py       # cover letter
     static/
       index.html     # single-page app
-      app.js
+      app.js         # pipeline views (resumes, jobs, match, ATS, tailor, cover, tracker)
+      sprint5.js     # Sprint 5: auth tabs/recovery, onboarding, dashboard, profile
       styles.css
   tests/             # pytest
   scripts/
@@ -49,9 +52,17 @@ job-application-helper/
 ## Data model (SQLite, file `data/app.db`, created on first run)
 ```sql
 users(id INTEGER PK, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL)
+      full_name TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)
 sessions(id INTEGER PK, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL,
          created_at TEXT NOT NULL, expires_at TEXT NOT NULL)
+password_resets(id INTEGER PK, user_id INTEGER NOT NULL,
+         token_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+         expires_at TEXT NOT NULL, used_at TEXT)
+onboarding(user_id INTEGER PK, locations_json TEXT NOT NULL DEFAULT '[]',
+         work_arrangements_json TEXT NOT NULL DEFAULT '[]',
+         employment_types_json TEXT NOT NULL DEFAULT '[]',
+         roles_json TEXT NOT NULL DEFAULT '[]',
+         completed INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)
 resumes(id INTEGER PK, user_id INTEGER NOT NULL, filename TEXT NOT NULL,
         raw_text TEXT NOT NULL, parsed_json TEXT NOT NULL, created_at TEXT NOT NULL)
 jobs(id INTEGER PK, user_id INTEGER NOT NULL, title TEXT, company TEXT,
@@ -70,15 +81,22 @@ the session user's id. No exceptions. The isolation test proves it.
 
 ## API contract (all `/api/*` need a session except auth + /health)
 - `GET /health` -> `{"ok": true, "llm": "live"|"mock"}`
-- `POST /api/auth/signup` `{email, password}` -> `{"id", "email"}` (201; also logs in)
-- `POST /api/auth/login` `{email, password}` -> `{"id", "email"}` (sets session cookie)
+- `POST /api/auth/signup` `{full_name, email, password, confirm_password}` -> `{"id", "email", "full_name"}` (201; also logs in). Password minimum 8 characters; passwords must match.
+- `POST /api/auth/login` `{email, password}` -> `{"id", "email", "full_name"}` (sets session cookie)
 - `POST /api/auth/logout` -> `{"ok": true}` (clears cookie + session row)
-- `GET /api/auth/me` -> `{"id", "email"}` or 401
-- `POST /api/resumes` multipart: `file` (PDF/.txt, max 5 MB) OR form field `text` -> resume object with `parsed` (see below)
+- `GET /api/auth/me` -> `{"id", "email", "full_name"}` or 401
+- `POST /api/auth/forgot-password` `{email}` -> `{"ok": true}` always (never reveals whether the email is registered). No email service exists: the reset token is only returned in the response when `APP_RESET_TOKEN_IN_RESPONSE=1` (dev only, off by default).
+- `POST /api/auth/reset-password` `{token, password, confirm_password}` -> `{"ok": true}`; token is single-use, 1-hour expiry; all sessions are revoked.
+- `GET /api/profile` -> `{"id", "email", "full_name", "onboarding": {...}}`; `PATCH /api/profile` `{full_name?, email?}` -> updated public user; `DELETE /api/account` -> `{"ok": true}` (deletes the user and every row they own; clears the session)
+- `GET /api/onboarding` -> `{locations[], work_arrangements[], employment_types[], roles[], completed}`; `PUT /api/onboarding` same shape -> saved prefs (locations/roles free text, max 10 each; arrangements and employment types validated against the allowed sets)
+- `GET /api/onboarding/role-suggestions?employment_types=Full-time,Internship` -> `{suggestions[]}` (per-type suggestions, e.g. Full-time: Agentic AI Engineer, Prompt Engineer, AI Engineer; Internship: AI Intern, Machine Learning Intern; Contract: AI Developer, Python Developer)
+- `POST /api/discover` `{role?, location?, employment_type?, work_arrangement?, min_match?, source?, posted_after?, sort?}` -> `{results: [...], total_found, roles[], searched_role, sources: {name: {status, detail}}, verification: {checked, kept, removed_duplicates, removed_invalid_links, removed_off_role}, searched_at, note}`. Each result is a normalised job plus `match` (full weighted result), `match_score`, `match_category`, `matching_skills[]`, `missing_skills[]`, `apply_url`.
+- `POST /api/resumes` multipart: `file` (PDF/.docx/.txt, max 5 MB) OR form field `text` -> resume object with `parsed` (see below)
 - `GET /api/resumes` -> list (mine only); `GET /api/resumes/{id}`; `DELETE /api/resumes/{id}`
 - `POST /api/jobs` `{title?, company?, description?, url?}` (description or url required) -> job object with `extracted`
 - `GET /api/jobs`; `GET /api/jobs/{id}`; `DELETE /api/jobs/{id}`
-- `POST /api/match` `{resume_id, job_id}` -> `{score, gaps[], strengths[], evidence: [{requirement, resume_lines[]}]}` (also saved to analyses)
+- `GET /api/jobs/search?q=&location=&source=` -> `{results: [...], sources: {board: "live"|"unavailable"}, source_details: {board: {status, detail}}}`. With no provider key, results are empty — search never returns sample or invented listings.
+- `POST /api/match` `{resume_id, job_id}` -> `{score, category, components: {skills, experience, responsibilities, education, preferred}, matching_skills[], missing_skills[], gaps[], strengths[], evidence: [{requirement, resume_lines[]}], explanation, score_note}` (also saved to analyses)
 - `POST /api/ats` `{resume_id, job_id}` -> `{tips[]}` (each tip: `{title, detail}`)
 - `POST /api/tailor` `{resume_id, job_id}` -> `{tailored_cv, changes[]}`
 - `POST /api/cover-letter` `{resume_id, job_id}` -> `{letter}`
@@ -86,16 +104,46 @@ the session user's id. No exceptions. The isolation test proves it.
 - Errors: JSON `{"detail": "..."}` with proper status codes (400 bad input, 401 no session, 403 not yours, 404 missing, 413 file too big).
 
 Parsed resume shape (`parsed`):
-`{"skills": [...], "experience": [{"title","company","dates","bullets":[...]}], "education": [...], "summary": "..."}`
+`{"skills": [...], "experience": [{"title","company","dates","bullets":[...]}], "education": [...], "certifications": [...], "projects": [...], "summary": "..."}`
 Extracted JD shape (`extracted`):
 `{"requirements": [...], "must_haves": [...], "keywords": [...], "summary": "..."}`
 
+## Weighted match scoring (Sprint 5)
+The matcher is rule-based and deterministic in both modes, so the
+score is explainable: it is computed from the actual resume text and
+the extracted job requirements, never from a random number and never
+from an LLM guess. Weights: skills 40%, relevant experience 25%,
+responsibilities alignment 20%, education + certifications 10%,
+additional preferred qualifications 5%. Each component is a 0–100
+coverage figure; the result carries the per-component breakdown, the
+matching/missing skills, and a short explanation of how the score
+was calculated. Categories: 90–100 Excellent, 80–89 Strong, 70–79
+Good, 60–69 Moderate, below 60 Low. Scores are labelled as estimated
+compatibility, not guaranteed ATS scores or hiring probabilities.
+The LLM is not used for scoring; it is used for prose (tailored CV,
+cover letter) where its output is validated against resume facts.
+
 ## Auth details
 - Passwords: bcrypt, cost 12. Never store or log plaintext.
+  Minimum length 8 characters; sign-up requires a matching
+  confirmation password.
 - Sessions: on login create a random token (`secrets.token_urlsafe(32)`),
   store only its SHA-256 in `sessions`, set cookie `session=<token>`,
   httpOnly, SameSite=Lax, 7-day expiry. `get_current_user` dependency
   reads the cookie, hashes it, looks up the session, returns the user.
+- Password recovery: `POST /api/auth/forgot-password` creates a reset
+  token (`secrets.token_urlsafe(32)`); only its SHA-256 is stored in
+  `password_resets`, with a 1-hour expiry. `POST /api/auth/reset-password`
+  consumes it (single-use: the row is marked used, then all reset rows
+  for that user are deleted) and revokes every session. There is NO
+  email service in the app, so no reset email can be sent: without
+  SMTP the flow is dev/demo only. The token is returned in the
+  forgot-password response ONLY when `APP_RESET_TOKEN_IN_RESPONSE=1`
+  is set (off by default, local dev only). Tokens are never logged
+  and never stored in plain text.
+- Account deletion: `DELETE /api/account` deletes the user and every
+  row they own (sessions, resets, onboarding, resumes, jobs, analyses,
+  applications) and clears the session cookie.
 - All timestamps UTC ISO strings.
 
 ## LLM client interface (`app/llm.py`)
@@ -170,8 +218,12 @@ is never used there.
   and reports any source with no usable open access, with its fallback.
 - API keys come from env vars only (`ADZUNA_APP_ID` / `ADZUNA_APP_KEY`,
   `JSEARCH_API_KEY`, or similar), never committed, never hardcoded.
-  With no provider key set, search returns clearly-labelled sample
-  listings (mock mode for jobs).
+  With no provider key set, search returns an empty result list and
+  every source reports "unavailable" with a plain-words reason —
+  search never returns sample or invented listings. (Sprint 5
+  changed this from the S2 behaviour, which returned sample
+  listings; the only sample data left in the app is the clearly
+  labelled demo seed, which is never mixed into search results.)
 - No scraping of login-walled pages. No bypassing bot walls, logins, or
   ToS restrictions. LinkedIn and Indeed block direct scraping — the code
   comments and docs say so honestly. The job-link paste input is the
@@ -181,11 +233,50 @@ is never used there.
 - `app/agents/jobsearch.py` holds the provider layer: one function per
   provider behind a common `search_jobs(query, location, filters)`
   shape that returns normalised results
-  `{title, company, location, salary, url, source, snippet}`. A
-  provider failure is a clean empty result for that board, never a crash.
+  `{title, company, location, salary, url, source, snippet, posted_at,
+  employment_type, work_arrangement}`. A provider failure is a clean
+  empty result for that board, never a crash. `source_statuses()`
+  reports each board as live/unavailable with a reason.
 - New endpoint: `GET /api/jobs/search?q=&location=&source=` (session
-  required) -> `{results: [...], sources: {board: "live"|"sample"|"unavailable"}}`.
+  required) -> `{results: [...], sources: {board: "live"|"unavailable"},
+  source_details: {board: {status, detail}}}`.
   Saving a search result as a job reuses `POST /api/jobs`.
+
+## Multi-agent discovery (Sprint 5)
+- `app/agents/discovery.py` — one module, one agent per job:
+  - **Orchestrator** (`run_discovery`): loads the user's latest
+    resume + saved onboarding preferences, picks the search role
+    (the dashboard role tab, else the first preferred role), fans
+    the search out to the search agents in parallel
+    (`ThreadPoolExecutor`, 4 workers), then runs verification and
+    matching and consolidates the results.
+  - **LinkedIn / Indeed / Glassdoor / ZipRecruiter agents**: search
+    their board through the JSearch aggregator (the only legitimate
+    access). With no JSearch key they report unavailable with a reason.
+  - **Dice agent**: always "unavailable" — Dice has no public official
+    API and the app does not scrape it.
+  - **Company Career Portal agent**: Adzuna results (which redirect
+    to the employer's own posting) plus any aggregator result whose
+    apply link is a known ATS host (Greenhouse, Lever, Ashby, Workday,
+    SmartRecruiters, iCIMS, Taleo). It never guesses a board
+    identifier and never fabricates a portal listing.
+  - **Resume Matching agent**: the weighted matcher (see above) on
+    each verified job.
+  - **Verification / QC agent**: dedupes by title+company+link, drops
+    listings with a missing or malformed application link, and drops
+    listings whose title shares no word with any preferred role.
+    Its counts are returned in the response (`verification`).
+- `POST /api/discover` (session required) runs the orchestrator for
+  the signed-in user. Filters (role, location, employment type, work
+  arrangement, minimum match %, source, posted after) and sorting
+  (highest match, most recently posted) are applied by the pure
+  function `apply_filters` — no I/O, unit-tested on its own.
+- The dashboard (frontend) shows one tab per preferred role, the job
+  cards with match badge + category + breakdown, matching/missing
+  skills, source and posting date, a verified "Apply now" link, and
+  the per-source statuses. A "Refresh jobs" button re-runs the
+  orchestrator. Empty states explain when a source is unavailable
+  instead of showing nothing.
 
 ## No Muse branding — the project presents as sunshine's own work
 - No Muse logo, name, or "built by Muse / built with AI" mention
@@ -206,7 +297,7 @@ is never used there.
 
 ## Security rules
 - No secrets in code, repo, logs, or error messages.
-- Uploads: 5 MB cap, PDF or plain text only, filename sanitised.
+- Uploads: 5 MB cap, PDF, DOCX, or plain text only, filename sanitised.
 - URL fetch: 10 s timeout, 1 MB cap, only http/https, follow at most 3
   redirects, strip tags/scripts to plain text.
 - Per-user isolation on every query (see data model).

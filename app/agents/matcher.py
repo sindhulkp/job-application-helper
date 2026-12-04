@@ -1,18 +1,43 @@
 """Matcher: score a resume against a job, 0–100, with gaps,
 strengths, and evidence.
 
-Evidence is the point of this agent: every resume line it cites must
-be a REAL line from the resume text. Lines are never invented. In
-live mode the LLM's evidence is checked against the resume text and
-any invented line discards the whole LLM answer in favour of the
-rule-based score. In mock mode the score is keyword overlap between
-each requirement and the resume lines.
+The score is explainable and rule-based by design, in both mock
+and live mode, so it can be audited instead of trusted: it is
+computed from the actual resume text and the extracted job
+requirements, never from a random number and never from an LLM
+guess. Weights (Sprint 5, per the product spec):
+
+    technical / professional skills      40%
+    relevant work experience             25%
+    job-responsibilities alignment       20%
+    education and certifications         10%
+    additional preferred qualifications   5%
+
+Each component is a 0–100 coverage figure with its own plain-words
+meaning, and the result carries the per-component breakdown plus a
+short explanation of how the score was calculated. Scores are
+estimated compatibility, not guaranteed ATS scores or hiring
+probabilities. Categories: 90–100 Excellent, 80–89 Strong,
+70–79 Good, 60–69 Moderate, below 60 Low.
+
+Evidence is the point of this agent: every resume line it cites
+must be a REAL line from the resume text. Lines are never invented.
 """
 
-import json
 import re
 
-from .. import llm
+_WEIGHTS = {
+    "skills": 0.40,
+    "experience": 0.25,
+    "responsibilities": 0.20,
+    "education": 0.10,
+    "preferred": 0.05,
+}
+
+_EDUCATION_TERMS = (
+    "bachelor", "master", "mba", "phd", "degree", "b.s.", "b.sc",
+    "m.s.", "m.sc", "certification", "certified", "diploma",
+)
 
 _STOPWORDS = {
     "the", "and", "for", "with", "from", "that", "this", "you", "your",
@@ -53,9 +78,30 @@ def _lines_for_requirement(requirement: str, resume_lines: list[str],
     return hits
 
 
+def score_category(score: int) -> str:
+    if score >= 90:
+        return "Excellent Match"
+    if score >= 80:
+        return "Strong Match"
+    if score >= 70:
+        return "Good Match"
+    if score >= 60:
+        return "Moderate Match"
+    return "Low Match"
+
+
+def _fraction(numerator: int, denominator: int) -> float:
+    if denominator <= 0:
+        return 0.0
+    return 100.0 * numerator / denominator
+
+
 def _rule_based_match(resume_text: str, parsed: dict, extracted: dict) -> dict:
+    resume_text = resume_text or ""
+    parsed = parsed or {}
+    extracted = extracted or {}
     resume_lines = _clean_lines(resume_text)
-    resume_lower = (resume_text or "").lower()
+    resume_lower = resume_text.lower()
     requirements = list(dict.fromkeys(
         [str(r) for r in extracted.get("requirements", [])]
         + [str(m) for m in extracted.get("must_haves", [])]
@@ -63,114 +109,147 @@ def _rule_based_match(resume_text: str, parsed: dict, extracted: dict) -> dict:
     must_haves = {str(m).strip().lower() for m in extracted.get("must_haves", [])}
     keywords = [str(k) for k in extracted.get("keywords", [])]
 
+    # No job signal at all: nothing to score against.
+    if not requirements and not keywords:
+        return {
+            "score": 0,
+            "category": score_category(0),
+            "components": {k: 0.0 for k in _WEIGHTS},
+            "matching_skills": [],
+            "missing_skills": [],
+            "gaps": [],
+            "strengths": [],
+            "evidence": [],
+            "explanation": (
+                "No requirements or keywords could be read from this job, "
+                "so there is nothing to score the resume against."
+            ),
+            "score_note": (
+                "Estimated compatibility, not a guaranteed ATS score or "
+                "hiring probability."
+            ),
+        }
+
+    # --- evidence, strengths, gaps (unchanged contract) ----------------
     evidence: list[dict] = []
     gaps: list[str] = []
     strengths: list[str] = []
-    weighted_total = 0.0
-    weighted_hit = 0.0
+    matched_reqs: set[str] = set()
     for req in requirements:
-        weight = 2.0 if req.strip().lower() in must_haves else 1.0
-        weighted_total += weight
         lines = _lines_for_requirement(req, resume_lines)
         if lines:
-            weighted_hit += weight
+            matched_reqs.add(req)
             evidence.append({"requirement": req, "resume_lines": lines})
             if len(lines) >= 2:
                 strengths.append(req)
         else:
             gaps.append(req)
 
-    missing_keywords = [kw for kw in keywords
-                        if kw.lower() not in resume_lower]
-    for kw in missing_keywords[:5]:
+    # --- skills (40%): job keywords actually shown on the resume ------
+    matching_skills = []
+    missing_skills = []
+    for kw in keywords:
+        if kw.lower() in resume_lower:
+            matching_skills.append(kw)
+        else:
+            missing_skills.append(kw)
+    for kw in missing_skills[:5]:
         gaps.append(f"Keyword not shown on resume: {kw}")
-
-    if weighted_total:
-        score = round(100 * weighted_hit / weighted_total)
+    if keywords:
+        skills_component = _fraction(len(matching_skills), len(keywords))
     else:
-        score = 0
-    # A resume that covers most keywords but lists no formal
-    # requirements still deserves a middle score, not zero.
-    if not requirements and keywords:
-        covered = len(keywords) - len(missing_keywords)
-        score = round(100 * covered / max(len(keywords), 1))
+        # No keywords: fall back to requirement coverage.
+        skills_component = _fraction(len(matched_reqs), len(requirements))
+
+    # --- experience (25%): requirements about experience / years ------
+    exp_reqs = [r for r in requirements
+                if "experience" in r.lower() or "year" in r.lower()]
+    if exp_reqs:
+        exp_matched = sum(1 for r in exp_reqs if r in matched_reqs)
+        experience_component = _fraction(exp_matched, len(exp_reqs))
+    elif requirements:
+        experience_component = _fraction(len(matched_reqs), len(requirements))
+    else:
+        experience_component = skills_component
+
+    # --- responsibilities (20%): all requirements covered --------------
+    if requirements:
+        resp_component = _fraction(len(matched_reqs), len(requirements))
+    else:
+        resp_component = skills_component
+
+    # --- education + certifications (10%) -------------------------------
+    edu_terms_found = [
+        t for t in _EDUCATION_TERMS
+        if any(t in r.lower() for r in requirements)
+        or any(t in k.lower() for k in keywords)
+    ]
+    edu_text = " ".join(
+        [str(e) for e in parsed.get("education", [])]
+        + [str(c) for c in parsed.get("certifications", [])]
+    ).lower()
+    if edu_terms_found:
+        edu_matched = sum(1 for t in edu_terms_found
+                          if t in edu_text or t in resume_lower)
+        education_component = _fraction(edu_matched, len(edu_terms_found))
+    else:
+        # The job states no education requirement: a resume that lists
+        # any education scores full here; one with none scores half.
+        education_component = 100.0 if parsed.get("education") else 50.0
+
+    # --- preferred qualifications (5%): nice-to-haves -------------------
+    preferred_reqs = [r for r in requirements
+                      if r.strip().lower() not in must_haves]
+    if preferred_reqs:
+        pref_matched = sum(1 for r in preferred_reqs if r in matched_reqs)
+        preferred_component = _fraction(pref_matched, len(preferred_reqs))
+    elif keywords:
+        preferred_component = skills_component
+    else:
+        preferred_component = 100.0
+
+    components = {
+        "skills": round(skills_component, 1),
+        "experience": round(experience_component, 1),
+        "responsibilities": round(resp_component, 1),
+        "education": round(education_component, 1),
+        "preferred": round(preferred_component, 1),
+    }
+    total = sum(components[k] * _WEIGHTS[k] for k in _WEIGHTS)
+    score = max(0, min(100, round(total)))
+    explanation = (
+        f"Score {score}/100 = 40% skills ({components['skills']}%) + "
+        f"25% experience ({components['experience']}%) + 20% "
+        f"responsibilities ({components['responsibilities']}%) + 10% "
+        f"education and certifications ({components['education']}%) + "
+        f"5% preferred qualifications ({components['preferred']}%). "
+        f"{len(matching_skills)} of {len(keywords)} job keywords appear "
+        f"on the resume; {len(matched_reqs)} of {len(requirements)} "
+        f"requirements are backed by a resume line."
+    )
     return {
-        "score": max(0, min(100, score)),
+        "score": score,
+        "category": score_category(score),
+        "components": components,
+        "matching_skills": matching_skills,
+        "missing_skills": missing_skills,
         "gaps": gaps,
         "strengths": strengths,
         "evidence": evidence,
-    }
-
-
-def _validate_match(data, resume_text: str) -> dict | None:
-    """Validate an LLM match; reject it if any cited line is invented."""
-    if not isinstance(data, dict):
-        return None
-    score = data.get("score")
-    gaps = data.get("gaps")
-    strengths = data.get("strengths")
-    evidence = data.get("evidence")
-    if not isinstance(score, (int, float)):
-        return None
-    if not isinstance(gaps, list) or not isinstance(strengths, list):
-        return None
-    if not isinstance(evidence, list):
-        return None
-    resume_lower = (resume_text or "").lower()
-    clean_evidence = []
-    for item in evidence:
-        if not isinstance(item, dict):
-            return None
-        req = item.get("requirement")
-        lines = item.get("resume_lines")
-        if not isinstance(req, str) or not isinstance(lines, list):
-            return None
-        # Every cited line must appear verbatim in the resume text.
-        real_lines = [str(ln) for ln in lines
-                      if str(ln).strip().lower() in resume_lower]
-        if len(real_lines) != len(lines):
-            return None  # invented line: reject the whole LLM answer
-        if real_lines:
-            clean_evidence.append({"requirement": req, "resume_lines": real_lines})
-    return {
-        "score": max(0, min(100, round(score))),
-        "gaps": [str(g) for g in gaps],
-        "strengths": [str(s) for s in strengths],
-        "evidence": clean_evidence,
+        "explanation": explanation,
+        "score_note": (
+            "Estimated compatibility, not a guaranteed ATS score or "
+            "hiring probability."
+        ),
     }
 
 
 def match_resume_job(resume_text: str, parsed: dict, extracted: dict) -> dict:
-    """Score a resume against a job. LLM in live mode, rule-based in
-    mock mode. Never raises; returns the empty-shape dict at worst.
+    """Score a resume against a job with the explainable weighted
+    rule-based score. The score is deterministic and auditable in
+    both modes, so it is not delegated to the LLM: the LLM is used
+    for prose (CV, cover letter) where its output is validated, not
+    for a number the user cannot check. Never raises; returns the
+    empty-shape dict at worst.
     """
-    resume_text = resume_text or ""
-    parsed = parsed or {}
-    extracted = extracted or {}
-    if llm.MODE == "live":
-        system = (
-            "You score a resume against a job description. Return ONLY "
-            "a JSON object with keys: score (integer 0-100), gaps (list "
-            "of strings: what the job asks for that the resume does not "
-            "show), strengths (list of strings: requirements the resume "
-            "clearly meets), evidence (list of objects with requirement "
-            "and resume_lines: lines copied VERBATIM from the resume "
-            "text that support that requirement). Copy resume lines "
-            "exactly — never paraphrase, never invent a line."
-        )
-        user = (
-            "RESUME:\n" + resume_text
-            + "\n\nJOB REQUIREMENTS:\n"
-            + "\n".join(extracted.get("requirements", []))
-            + "\nMUST-HAVES:\n"
-            + "\n".join(extracted.get("must_haves", []))
-            + "\nKEYWORDS:\n" + ", ".join(extracted.get("keywords", []))
-        )
-        try:
-            raw = llm.complete(system, user, json_mode=True)
-            validated = _validate_match(json.loads(raw), resume_text)
-            if validated is not None:
-                return validated
-        except (llm.LLMError, json.JSONDecodeError, ValueError):
-            pass  # fall through to the rule-based score
-    return _rule_based_match(resume_text, parsed, extracted)
+    return _rule_based_match(resume_text or "", parsed or {}, extracted or {})

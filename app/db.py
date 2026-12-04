@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     email TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
+    full_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -26,6 +27,27 @@ CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT NOT NULL,
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
+);
+-- Password-reset tokens: only the SHA-256 hash is stored, never the
+-- raw token. One hour expiry, single use (used_at set on consume).
+CREATE TABLE IF NOT EXISTS password_resets (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    token_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+);
+-- Onboarding preferences, one row per user. JSON lists so the user
+-- never has to re-enter the same information on sign-in.
+CREATE TABLE IF NOT EXISTS onboarding (
+    user_id INTEGER PRIMARY KEY,
+    locations_json TEXT NOT NULL DEFAULT '[]',
+    work_arrangements_json TEXT NOT NULL DEFAULT '[]',
+    employment_types_json TEXT NOT NULL DEFAULT '[]',
+    roles_json TEXT NOT NULL DEFAULT '[]',
+    completed INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS resumes (
     id INTEGER PRIMARY KEY,
@@ -87,6 +109,12 @@ def _ensure_demo_columns(conn: sqlite3.Connection) -> None:
             conn.execute(
                 f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
             )
+    # Sprint 5: full_name added to users after launch.
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)")]
+    if "full_name" not in cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''"
+        )
 
 
 def get_connection() -> sqlite3.Connection:
@@ -110,14 +138,131 @@ def init_db() -> None:
 
 # --- users -----------------------------------------------------------------
 
-def create_user(email: str, password_hash: str, created_at: str) -> dict:
+def create_user(email: str, password_hash: str, created_at: str,
+                full_name: str = "") -> dict:
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO users (email, password_hash, created_at) VALUES (?, ?, ?)",
-            (email, password_hash, created_at),
+            "INSERT INTO users (email, password_hash, full_name, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (email, password_hash, full_name, created_at),
         )
         conn.commit()
         return get_user_by_id(cur.lastrowid)
+
+
+def update_user(user_id: int, fields: dict) -> dict | None:
+    """Update full_name and/or email (email must stay unique)."""
+    allowed = {"full_name", "email"}
+    sets = {k: v for k, v in fields.items() if k in allowed}
+    if not sets:
+        return get_user_by_id(user_id)
+    clause = ", ".join(f"{k} = ?" for k in sets)
+    with get_connection() as conn:
+        conn.execute(
+            f"UPDATE users SET {clause} WHERE id = ?",
+            (*sets.values(), user_id),
+        )
+        conn.commit()
+        return get_user_by_id(user_id)
+
+
+def set_user_password(user_id: int, password_hash: str) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (password_hash, user_id),
+        )
+        conn.commit()
+
+
+def delete_user(user_id: int) -> None:
+    """Delete a user and every row they own (sessions, resets,
+    onboarding, resumes, jobs, analyses, applications)."""
+    with get_connection() as conn:
+        for table in ("sessions", "password_resets", "onboarding",
+                      "resumes", "jobs", "analyses", "applications"):
+            conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        conn.commit()
+
+
+# --- password resets -------------------------------------------------------
+
+def create_password_reset(user_id: int, token_hash: str, created_at: str,
+                          expires_at: str) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO password_resets (user_id, token_hash, created_at,"
+            " expires_at) VALUES (?, ?, ?, ?)",
+            (user_id, token_hash, created_at, expires_at),
+        )
+        conn.commit()
+
+
+def get_password_reset_by_token_hash(token_hash: str):
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM password_resets WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def mark_password_reset_used(reset_id: int, used_at: str) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE password_resets SET used_at = ? WHERE id = ?",
+            (used_at, reset_id),
+        )
+        conn.commit()
+
+
+def delete_password_resets_for_user(user_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            "DELETE FROM password_resets WHERE user_id = ?", (user_id,)
+        )
+        conn.commit()
+
+
+def delete_user_sessions(user_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        conn.commit()
+
+
+# --- onboarding ------------------------------------------------------------
+
+def get_onboarding(user_id: int):
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM onboarding WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def upsert_onboarding(user_id: int, locations: list, work_arrangements: list,
+                      employment_types: list, roles: list, completed: bool,
+                      updated_at: str) -> dict:
+    import json as _json
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO onboarding (user_id, locations_json,"
+            " work_arrangements_json, employment_types_json, roles_json,"
+            " completed, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(user_id) DO UPDATE SET"
+            " locations_json = excluded.locations_json,"
+            " work_arrangements_json = excluded.work_arrangements_json,"
+            " employment_types_json = excluded.employment_types_json,"
+            " roles_json = excluded.roles_json,"
+            " completed = excluded.completed,"
+            " updated_at = excluded.updated_at",
+            (user_id, _json.dumps(locations), _json.dumps(work_arrangements),
+             _json.dumps(employment_types), _json.dumps(roles),
+             1 if completed else 0, updated_at),
+        )
+        conn.commit()
+        return get_onboarding(user_id)
 
 
 def get_user_by_email(email: str):

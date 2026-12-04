@@ -4,7 +4,9 @@ frontend, /health.
 Sprint 1 scope: auth routes + resume routes. Sprint 2 adds jobs,
 job search, match and ATS routes. Sprint 3 adds the tailored CV and
 cover letter routes. The tracker routes land in Sprint 4 against the
-same contract in ARCHITECTURE.md.
+same contract in ARCHITECTURE.md. Sprint 5 adds full-name sign-up,
+password recovery, onboarding preferences, DOCX resumes, and the
+multi-agent discovery dashboard (see ARCHITECTURE.md).
 """
 
 import io
@@ -24,6 +26,7 @@ from . import auth, db
 from .agents import ats as ats_agent
 from .agents import cover as cover_agent
 from .agents import demo as demo_agent
+from .agents import discovery as discovery_agent
 from .agents import jobs as jobs_agent
 from .agents import jobsearch as jobsearch_agent
 from .agents import matcher as matcher_agent
@@ -32,7 +35,7 @@ from .agents import tailor as tailor_agent
 from .llm import MODE
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
-ALLOWED_EXTENSIONS = {".pdf", ".txt"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt"}
 
 app = FastAPI(title="Job Application Helper")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -47,6 +50,47 @@ def _now_iso() -> str:
 class AuthBody(BaseModel):
     email: str
     password: str
+
+
+class SignupBody(BaseModel):
+    full_name: str
+    email: str
+    password: str
+    confirm_password: str
+
+
+class ForgotBody(BaseModel):
+    email: str
+
+
+class ResetBody(BaseModel):
+    token: str
+    password: str
+    confirm_password: str
+
+
+class ProfileBody(BaseModel):
+    full_name: str | None = None
+    email: str | None = None
+
+
+class OnboardingBody(BaseModel):
+    locations: list[str] = []
+    work_arrangements: list[str] = []
+    employment_types: list[str] = []
+    roles: list[str] = []
+    completed: bool = False
+
+
+class DiscoverBody(BaseModel):
+    role: str | None = None
+    location: str | None = None
+    employment_type: str | None = None
+    work_arrangement: str | None = None
+    min_match: float | None = None
+    source: str | None = None
+    posted_after: str | None = None
+    sort: str | None = None
 
 
 class JobBody(BaseModel):
@@ -88,14 +132,29 @@ class ApplicationPatchBody(BaseModel):
 
 # --- helpers -----------------------------------------------------------------
 
-def _validate_auth_body(body: AuthBody) -> tuple[str, str]:
-    email = (body.email or "").strip().lower()
-    password = body.password or ""
+def _validate_email(email: str) -> str:
+    email = (email or "").strip().lower()
     if "@" not in email or "." not in email.split("@")[-1]:
         raise HTTPException(status_code=400, detail="A valid email is required")
-    if len(password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
-    return email, password
+    return email
+
+
+def _validate_password(password: str, confirm: str | None = None) -> str:
+    password = password or ""
+    if len(password) < 8:
+        raise HTTPException(
+            status_code=400,
+            detail="Password must be at least 8 characters",
+        )
+    if confirm is not None and password != confirm:
+        raise HTTPException(
+            status_code=400, detail="Passwords do not match"
+        )
+    return password
+
+
+def _validate_auth_body(body: AuthBody) -> tuple[str, str]:
+    return _validate_email(body.email), _validate_password(body.password)
 
 
 def _resume_out(row: dict) -> dict:
@@ -155,13 +214,25 @@ async def _extract_text(upload: UploadFile) -> tuple[str, str]:
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail="Only PDF or plain-text (.txt) resumes are accepted",
+            detail="Only PDF, DOCX, or plain-text (.txt) resumes are accepted",
         )
     data = await upload.read()
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File is larger than 5 MB")
     if ext == ".txt":
         return filename, data.decode("utf-8", errors="replace")
+    if ext == ".docx":
+        try:
+            from docx import Document
+            doc = Document(io.BytesIO(data))
+            text = "\n".join(p.text for p in doc.paragraphs).strip()
+        except Exception:
+            raise HTTPException(status_code=400, detail="Could not read the DOCX file")
+        if not text:
+            raise HTTPException(
+                status_code=400, detail="No text could be extracted from the DOCX"
+            )
+        return filename, text
     try:
         reader = PdfReader(io.BytesIO(data))
         pages = [page.extract_text() or "" for page in reader.pages]
@@ -173,6 +244,45 @@ async def _extract_text(upload: UploadFile) -> tuple[str, str]:
             status_code=400, detail="No text could be extracted from the PDF"
         )
     return filename, text
+
+
+# --- onboarding helpers ------------------------------------------------------
+
+def _clean_str_list(values, allowed: set[str] | None = None) -> list[str]:
+    out: list[str] = []
+    for value in values or []:
+        item = str(value).strip()
+        if not item:
+            continue
+        if allowed is not None and item not in allowed:
+            continue
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def _onboarding_out(row: dict | None) -> dict:
+    if row is None:
+        return {
+            "locations": [],
+            "work_arrangements": [],
+            "employment_types": [],
+            "roles": [],
+            "completed": False,
+        }
+    return {
+        "locations": json.loads(row["locations_json"]),
+        "work_arrangements": json.loads(row["work_arrangements_json"]),
+        "employment_types": json.loads(row["employment_types_json"]),
+        "roles": json.loads(row["roles_json"]),
+        "completed": bool(row["completed"]),
+    }
+
+
+def _latest_resume(user_id: int):
+    """The user's most recently uploaded resume, or None."""
+    resumes = db.list_resumes(user_id)
+    return resumes[0] if resumes else None
 
 
 # --- app lifecycle -----------------------------------------------------------
@@ -192,11 +302,19 @@ def health() -> dict:
 # --- auth --------------------------------------------------------------------
 
 @app.post("/api/auth/signup", status_code=201)
-def signup(body: AuthBody, response: Response) -> dict:
-    email, password = _validate_auth_body(body)
+def signup(body: SignupBody, response: Response) -> dict:
+    full_name = (body.full_name or "").strip()
+    if not full_name:
+        raise HTTPException(status_code=400, detail="Your full name is required")
+    if len(full_name) > 120:
+        raise HTTPException(
+            status_code=400, detail="Full name is too long (max 120 characters)")
+    email = _validate_email(body.email)
+    password = _validate_password(body.password, body.confirm_password)
     if db.get_user_by_email(email) is not None:
         raise HTTPException(status_code=400, detail="Email already registered")
-    user = db.create_user(email, auth.hash_password(password), _now_iso())
+    user = db.create_user(
+        email, auth.hash_password(password), _now_iso(), full_name=full_name)
     token = auth.create_session_for_user(user["id"])
     auth.set_session_cookie(response, token)
     return auth.public_user(user)
@@ -213,6 +331,44 @@ def login(body: AuthBody, response: Response) -> dict:
     return auth.public_user(user)
 
 
+@app.post("/api/auth/forgot-password")
+def forgot_password(body: ForgotBody) -> dict:
+    """Start a password reset. Always returns ok (never reveals whether
+    the email is registered). This app has NO email service: without
+    SMTP configuration no reset email can be sent, so the reset link
+    is only available in dev mode (see README.md) and the flow is
+    dev/demo only. The token itself is never logged."""
+    email = _validate_email(body.email)
+    user = db.get_user_by_email(email)
+    result: dict = {"ok": True}
+    if user is not None:
+        token = auth.create_password_reset_token(user["id"])
+        if os.environ.get("APP_RESET_TOKEN_IN_RESPONSE") == "1":
+            # Dev only, explicitly opt-in: return the reset token so a
+            # developer can complete the flow without an email service.
+            result["reset_token"] = token
+            result["reset_url"] = f"/?reset_token={token}"
+            result["dev_only"] = True
+    return result
+
+
+@app.post("/api/auth/reset-password")
+def reset_password(body: ResetBody) -> dict:
+    """Consume a reset token (single-use, 1-hour expiry) and set a new
+    password. All existing sessions are revoked."""
+    password = _validate_password(body.password, body.confirm_password)
+    reset = auth.consume_password_reset_token((body.token or "").strip())
+    if reset is None:
+        raise HTTPException(
+            status_code=400,
+            detail="That reset link is invalid, expired, or already used",
+        )
+    db.set_user_password(reset["user_id"], auth.hash_password(password))
+    db.delete_user_sessions(reset["user_id"])
+    db.delete_password_resets_for_user(reset["user_id"])
+    return {"ok": True}
+
+
 @app.post("/api/auth/logout")
 def logout(response: Response, session: str | None = Cookie(default=None),
            user: dict = Depends(auth.get_current_user)) -> dict:
@@ -224,6 +380,118 @@ def logout(response: Response, session: str | None = Cookie(default=None),
 @app.get("/api/auth/me")
 def me(user: dict = Depends(auth.get_current_user)) -> dict:
     return user
+
+
+# --- profile & account -------------------------------------------------------
+
+@app.get("/api/profile")
+def get_profile(user: dict = Depends(auth.get_current_user)) -> dict:
+    return {**user, "onboarding": _onboarding_out(db.get_onboarding(user["id"]))}
+
+
+@app.patch("/api/profile")
+def update_profile(body: ProfileBody,
+                    user: dict = Depends(auth.get_current_user)) -> dict:
+    fields: dict = {}
+    if body.full_name is not None:
+        name = body.full_name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Full name cannot be empty")
+        if len(name) > 120:
+            raise HTTPException(
+                status_code=400, detail="Full name is too long (max 120 characters)")
+        fields["full_name"] = name
+    if body.email is not None:
+        email = _validate_email(body.email)
+        existing = db.get_user_by_email(email)
+        if existing is not None and existing["id"] != user["id"]:
+            raise HTTPException(status_code=400, detail="Email already registered")
+        fields["email"] = email
+    if not fields:
+        return user
+    updated = db.update_user(user["id"], fields)
+    return auth.public_user(updated)
+
+
+@app.delete("/api/account")
+def delete_account(response: Response,
+                    session: str | None = Cookie(default=None),
+                    user: dict = Depends(auth.get_current_user)) -> dict:
+    """Delete the account and every row it owns. Irreversible."""
+    auth.destroy_session(session)
+    db.delete_user(user["id"])
+    auth.clear_session_cookie(response)
+    return {"ok": True}
+
+
+# --- onboarding --------------------------------------------------------------
+
+@app.get("/api/onboarding")
+def get_onboarding(user: dict = Depends(auth.get_current_user)) -> dict:
+    return _onboarding_out(db.get_onboarding(user["id"]))
+
+
+@app.put("/api/onboarding")
+def save_onboarding(body: OnboardingBody,
+                    user: dict = Depends(auth.get_current_user)) -> dict:
+    locations = _clean_str_list(body.locations)[:10]
+    arrangements = _clean_str_list(
+        body.work_arrangements, set(discovery_agent.WORK_ARRANGEMENTS))[:3]
+    employment_types = _clean_str_list(
+        body.employment_types, set(discovery_agent.EMPLOYMENT_TYPES))[:3]
+    roles = _clean_str_list(body.roles)[:10]
+    row = db.upsert_onboarding(
+        user["id"], locations, arrangements, employment_types, roles,
+        body.completed, _now_iso(),
+    )
+    return _onboarding_out(row)
+
+
+@app.get("/api/onboarding/role-suggestions")
+def get_role_suggestions(employment_types: str = "",
+                         user: dict = Depends(auth.get_current_user)) -> dict:
+    types = [t.strip() for t in employment_types.split(",") if t.strip()]
+    if not types:
+        saved = _onboarding_out(db.get_onboarding(user["id"]))
+        types = saved["employment_types"]
+    return {"suggestions": discovery_agent.role_suggestions(types)}
+
+
+# --- discovery dashboard -----------------------------------------------------
+
+@app.post("/api/discover")
+def discover_jobs(body: DiscoverBody | None = None,
+                  user: dict = Depends(auth.get_current_user)) -> dict:
+    """Run the multi-agent discovery for this user: their latest
+    resume + saved onboarding preferences. The dashboard role tab
+    picks which preferred role to search for."""
+    body = body or DiscoverBody()
+    resume = _latest_resume(user["id"])
+    if resume is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Upload a resume first — discovery scores jobs against it",
+        )
+    prefs = _onboarding_out(db.get_onboarding(user["id"]))
+    filters = {
+        "location": body.location,
+        "employment_type": body.employment_type,
+        "work_arrangement": body.work_arrangement,
+        "min_match": body.min_match,
+        "source": body.source,
+        "posted_after": body.posted_after,
+        "sort": body.sort or "match",
+    }
+    try:
+        return discovery_agent.run_discovery(
+            resume["raw_text"],
+            json.loads(resume["parsed_json"]),
+            prefs,
+            filters=filters,
+            query_role=body.role,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # --- resumes -----------------------------------------------------------------
@@ -242,7 +510,7 @@ async def create_resume(
     else:
         raise HTTPException(
             status_code=400,
-            detail="Provide a resume file (PDF/.txt, max 5 MB) or pasted text",
+            detail="Provide a resume file (PDF/.docx/.txt, max 5 MB) or pasted text",
         )
     parsed = resume_agent.parse_resume(raw_text)
     row = db.create_resume(
@@ -315,7 +583,8 @@ def search_jobs_endpoint(
 ) -> dict:
     filters = {"source": source} if source.strip() else None
     results, sources = jobsearch_agent.search_jobs(q, location, filters)
-    return {"results": results, "sources": sources}
+    return {"results": results, "sources": sources,
+            "source_details": jobsearch_agent.source_statuses()}
 
 
 @app.get("/api/jobs")

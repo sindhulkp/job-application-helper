@@ -22,7 +22,9 @@ work instead of trusting a black box.
 ## Final output — what a user ends up with
 
 A signed-in user ends up with:
-- Their resume, uploaded once and parsed into skills, experience, and education.
+- Their resume, uploaded once and parsed into skills, experience, education, certifications, and projects. A new upload replaces it — no new account needed.
+- Their job preferences, saved once in onboarding (locations, Remote/Hybrid/On-site, employment types, preferred roles) and prefilled every time they sign in.
+- A personalized dashboard: jobs found for each preferred role by the multi-agent search, each with a match score, the reasons behind it, and a verified "Apply now" link.
 - Jobs they added, by pasting a description or a link.
 - For any resume and job pair: a match score with gaps and evidence, ATS
   tips for that exact pair, a tailored CV, and a tailored cover letter.
@@ -36,10 +38,24 @@ A signed-in user ends up with:
   data, and a frontend (the pages in the browser) that shows it.
 - The backend is Python with FastAPI. Storage is SQLite, a single file
   database. The frontend is plain HTML and JavaScript, no build step.
-- Sign-up and login use email and password. Passwords are stored hashed
+- Sign-up and login use full name, email, and password (minimum 8
+  characters, confirmed twice). Passwords are stored hashed
   (bcrypt), never in plain text. After login the browser holds a session
   cookie; every request checks it, and every database query is filtered
-  to the logged-in user.
+  to the logged-in user. A forgotten password can be reset with a
+  secure one-hour, single-use link — but there is no email service in
+  the app, so without one the reset link is only available in dev mode
+  (see the README); the app does not pretend to send an email it
+  cannot send.
+- After sign-in, onboarding asks for the resume, preferred locations
+  and work arrangement, employment types, and preferred job roles,
+  and saves the answers so they are never asked twice.
+- The dashboard runs a multi-agent job search for the user's roles:
+  an Orchestrator sends the search to one agent per job board at the
+  same time, then a matching agent scores each result against the
+  resume and a verification agent checks it (no duplicates, the
+  application link must work, the title must fit a preferred role)
+  before the dashboard shows it.
 - The AI is Google Gemini, reached through its OpenAI-compatible
   endpoint. The key comes from an environment variable only, never from
   code or the repo. When no key is set, the app runs in mock mode: the
@@ -53,9 +69,11 @@ A signed-in user ends up with:
 
 Each step is one agent with one job. What goes in, what comes out.
 
-1. **Resume Parser** — In: a resume file (PDF) or pasted text. Out:
-   skills, experience, education, and a short summary. Status: done
-   in Sprint 1 (verified in mock mode and with one live-AI run).
+1. **Resume Parser** — In: a resume file (PDF, DOCX, or pasted text).
+   Out: skills, experience, education, certifications, projects, and a
+   short summary. Status: done in Sprint 1 (verified in mock mode and
+   with one live-AI run); DOCX, certifications, and projects added in
+   Sprint 5.
 2. **JD Analyzer** — In: a pasted job description or a job link (the app
    fetches the posting page). Out: requirements, must-haves, keywords,
    and a summary of the role. Status: done in Sprint 2 (verified in
@@ -63,9 +81,15 @@ Each step is one agent with one job. What goes in, what comes out.
 3. **Matcher** — In: one parsed resume and one analyzed job. Out: a match
    score from 0 to 100, the gaps (what the job asks for that the resume
    does not show), strengths, and evidence (which resume lines support
-   which requirement). Status: done in Sprint 2 (verified in mock mode
-   and with one live-AI run; every evidence line is quoted word for
-   word from the resume).
+   which requirement). Status: done in Sprint 2, reworked in Sprint 5
+   into an explainable weighted score — skills 40%, experience 25%,
+   responsibilities 20%, education and certifications 10%, preferred
+   qualifications 5% — with a per-part breakdown, matching and missing
+   skills, a category (Excellent/Strong/Good/Moderate/Low), and a
+   written explanation of how the score was calculated. Scores are
+   labelled as estimated compatibility, not guaranteed ATS scores.
+   The score is computed from the actual resume and job text in both
+   modes, never guessed by the model.
 4. **ATS Advisor** — In: the same resume and job. Out: concrete tips for
    getting past applicant tracking software for this exact pair
    (missing keywords, format, length, action verbs). Status: done in
@@ -88,6 +112,32 @@ Each step is one agent with one job. What goes in, what comes out.
    Sprint 4 (verified end to end in mock mode: create, filter by
    status, edit, delete; one user cannot touch another user's
    entries).
+8. **Discovery Orchestrator** — In: the user's latest resume and saved
+   onboarding preferences, plus the role tab they picked. Out: one
+   consolidated, scored, verified list of jobs. Status: done in
+   Sprint 5. It divides the search by job board and sends it to the
+   search agents at the same time, then runs matching and
+   verification before returning anything.
+9. **Board Search Agents (LinkedIn, Indeed, Glassdoor, ZipRecruiter)**
+   — In: a role and a location. Out: that board's real listings,
+   through the JSearch aggregator (the only legitimate access — those
+   boards have no direct public API). With no JSearch key they report
+   "unavailable" with a reason and return nothing. Status: done in
+   Sprint 5.
+10. **Dice Search Agent** — Always reports "unavailable": Dice has no
+    public official API, and the app does not scrape it. Status: done
+    in Sprint 5 (honest reporting, not a workaround).
+11. **Company Career Portal Agent** — In: a role and a location. Out:
+    direct-employer listings: Adzuna results (which link to the
+    employer's own posting) plus any result whose application link is
+    a known applicant-tracking host (Greenhouse, Lever, Ashby,
+    Workday, and similar). It never guesses a board address and never
+    invents a listing. Status: done in Sprint 5.
+12. **Verification / Quality Control Agent** — In: the raw listings from
+    the search agents. Out: the same listings minus duplicates, minus
+    listings with a missing or broken application link, minus listings
+    whose title does not fit any preferred role — plus a count of what
+    was removed and why. Status: done in Sprint 5.
 
 How the flow is shown: the app displays the flow as steps — resume
 parsed, job analyzed, match scored with gaps and evidence, tailored CV,
@@ -134,42 +184,45 @@ One-line definitions; the full versions are in the study notes
   Used from Sprint 1.
 - **Per-user isolation** — every user only ever sees their own data,
   enforced in every database query and proven by test. Used from Sprint 1.
+- **Orchestrator** — one agent that divides a job into independent
+  tasks, hands them to specialised worker agents, and consolidates
+  their results. Used from Sprint 5 (the discovery search).
+- **Verification / quality control** — a final agent that checks the
+  other agents' output (duplicates, broken links, off-topic results)
+  before the user sees it. Used from Sprint 5.
+- **Weighted scoring** — a score built from named parts with fixed
+  weights, so anyone can see how the number was calculated. Used
+  from Sprint 5 (the matcher: skills 40, experience 25,
+  responsibilities 20, education 10, preferred 5).
 
 ## How to run / demo it
 
-Current status (Sprint 4 done, verified — this is the final sprint):
-the backend is built — sign-up, login, resume upload (PDF or pasted
-text) with parsing into skills, experience, and education, the LLM
-client in live and mock modes, job intake by pasted description or
-fetched link, multi-source job search, matching with a score, gaps,
-strengths, and evidence quoted from the resume, ATS tips for a
-resume–job pair, a tailored CV that rewords and reorders the resume
-for one job without inventing anything (with a list of what changed
-and why), a cover letter draft for one resume and job in a chosen
-tone, and an apply tracker with status, deadlines, and notes. Both
-documents are saved with the rest of the analysis history. The
-frontend is built — auth views, resume upload and list, job add /
-search / list with source labels, a match and ATS view, tailored-CV
-and cover-letter views where each step can be opened to inspect what
-went in and what came out, a tracker view with a status filter and
-edit and delete, and a "Load demo data" button. A pipeline strip at
-the top of the app links to each step in order. The app runs end to
-end: start the server, sign up, upload a resume, save a job, run a
-match, read the ATS tips, generate the tailored CV and the cover
-letter, and track the application. User isolation is proven by test:
-one user cannot see, change, or delete another user's resumes, jobs,
-analyses, or applications, and cannot run the agents on another
-user's ids. The test suite (17 tests: matching logic, auth
-isolation, mock-mode end-to-end flow, and a cover-letter regression
-test) passes. Docker and Render files are in place; the Render
-deploy itself is sunshine's click, following the steps in the README.
+Current status (Sprint 5 done, verified): everything from Sprint 4,
+plus full-name sign-up with password confirmation and show/hide
+password, a forgot-password flow (secure token, one hour, single use;
+dev/demo only without an email service), onboarding that saves
+locations, work arrangement, employment types, and preferred roles,
+a multi-agent discovery dashboard with role tabs, filters, sorting,
+and a Refresh Jobs button, an explainable weighted match score with
+a breakdown, and profile management including account deletion. The
+test suite (35 tests: matching logic, auth isolation, mock-mode
+end-to-end flow, cover-letter regression, and the Sprint 5 tests for
+auth recovery, onboarding, DOCX parsing, discovery, verification,
+filters, and account management) passes. Docker and Render files are
+in place; the app is live on Render and redeploys automatically on
+push to main (see the deploy log below).
 
-The demo now is: start the server, open the app, sign up, and either
-load the demo data (one demo resume and three demo jobs, all labelled
-"Demo data") or upload your own resume and add a job by pasting a
-description or a link (or search the boards and save a result). Run a
-match, see the score, gaps, and evidence, then generate the tailored
-CV (with its list of changes) and the cover letter for the same pair,
+The demo now is: start the server, open the app, sign up with your
+full name, and complete onboarding — upload a resume (PDF or DOCX),
+pick locations and Remote/Hybrid/On-site, pick employment types, and
+pick roles from the suggestions (or type your own). The dashboard
+then searches for those roles: with no job-board key set it honestly
+reports every board as unavailable and shows no listings; with an
+Adzuna or JSearch key set it shows real listings with match scores.
+Or load the demo data (one demo resume and three demo jobs, all
+labelled "Demo data") and run a match on a demo pair to see the
+weighted score and its breakdown. Then generate the tailored CV
+(with its list of changes) and the cover letter for the same pair,
 and add the application to the tracker with a status and a deadline.
 The mode banner shows whether answers come from live AI or mock
 templates. Full run and deploy instructions are in the README.
@@ -183,10 +236,16 @@ Indeed, Glassdoor, Dice, and ZipRecruiter — through legitimate APIs or
 feeds only (for example Adzuna's free tier or an aggregator such as
 JSearch). No scraping of login-walled pages, no bypassing bot walls or
 logins: LinkedIn and Indeed block direct scraping, and the code says so
-honestly. With no provider key set, search returns clearly-labelled
-sample listings, so the flow still feels real. Third, the demo seed
-(Sprint 4) loads realistic sample listings that look like they came
-from those boards, labelled as sample data.
+honestly. Third, the demo seed (Sprint 4) loads a demo resume and three
+demo jobs into the user's own account, all labelled "Demo data".
+
+Behaviour change in Sprint 5: with no provider key set, search used to
+return clearly-labelled sample listings. It no longer does — it returns
+an empty list and reports every board as "unavailable" with a
+plain-words reason, because a sample listing presented as a search
+result is a fake result, however well it is labelled. The demo seed is
+the only sample data left, and it is never mixed into search results.
+With a key set, search returns real listings from the boards.
 
 What the Sprint 2 research found, per board: Adzuna has a real free
 API (sign up for an app id and key; 25 requests a minute, 250 a day,
@@ -227,3 +286,10 @@ every button does what it says and every flow works end to end. No dead
 ends, no fake loading spinners that lead nowhere. Anything that cannot
 be fully real yet (mock mode, demo data, a step not yet built) is
 labelled honestly in the interface instead of faked.
+
+## Deploy log — Dec 3, 2026
+
+- **Live:** https://job-application-helper-zfc8.onrender.com (Render free tier, Blueprint from render.yaml, Docker). Service `job-application-helper`, first deploy from commit 6b7306f completed with no errors; `/health` returns `{"ok":true,"llm":"mock"}`.
+- **First-deploy bug, fixed the same day:** the home page loaded but stayed on "Checking service status…" and rendered unstyled — the page asked for `/app.js` and `/styles.css`, which do not exist. The app serves its frontend files under `/static`, so `index.html` now references `/static/app.js` and `/static/styles.css` (commit de3a0ad). Verified locally and live: `/`, `/static/app.js`, `/static/styles.css` all return 200.
+- **Still mock mode:** no `LLM_API_KEY` is set on Render, so the live app uses the clearly-labelled mock AI. To switch on live Gemini answers, add the Gemini key as `LLM_API_KEY` in the Render dashboard (Environment) — no redeploy needed, just restart the service. Optional: `ADZUNA_APP_ID`/`ADZUNA_APP_KEY` and `JSEARCH_API_KEY` for live job search; without them the app shows clearly-labelled sample listings.
+- **Free-tier limits to remember:** the service sleeps after ~15 minutes idle and takes about a minute to wake; the SQLite database resets on redeploy (no persistent disk).

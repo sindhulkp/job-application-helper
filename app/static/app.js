@@ -100,16 +100,26 @@ async function loadHealth() {
 
 /* ---------- auth ---------- */
 
-async function authRequest(path, email, password) {
+async function authRequest(path, email, password, extra) {
   const res = await apiFetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: email, password: password }),
+    body: JSON.stringify(Object.assign(
+      { email: email, password: password }, extra || {}
+    )),
   });
   if (!res.ok) {
     throw new Error(await errorMessage(res, "That didn't work — please try again."));
   }
   return res.json();
+}
+
+/** Sprint 5 hook: sprint5.js defines this to load onboarding,
+ * dashboard roles, and the profile after sign-in. */
+function afterLogin(user) {
+  if (typeof window.__sprint5AfterLogin === "function") {
+    window.__sprint5AfterLogin(user);
+  }
 }
 
 function wireAuth() {
@@ -123,6 +133,7 @@ function wireAuth() {
     try {
       const user = await authRequest("/api/auth/login", email, password);
       showAppView(user);
+      afterLogin(user);
       await loadResumes();
       await loadJobs();
       await loadApplications();
@@ -135,13 +146,31 @@ function wireAuth() {
     hideError($("auth-error"));
     const email = $("auth-email").value.trim();
     const password = $("auth-password").value;
+    const fullName = $("auth-name").value.trim();
+    const confirm = $("auth-confirm").value;
+    if (!fullName) {
+      showError($("auth-error"), "Enter your full name to sign up.");
+      return;
+    }
     if (!email || !password) {
       showError($("auth-error"), "Enter an email and a password to sign up.");
       return;
     }
+    if (password.length < 8) {
+      showError($("auth-error"), "Password must be at least 8 characters.");
+      return;
+    }
+    if (password !== confirm) {
+      showError($("auth-error"), "Passwords do not match.");
+      return;
+    }
     try {
-      const user = await authRequest("/api/auth/signup", email, password);
+      const user = await authRequest("/api/auth/signup", email, password, {
+        full_name: fullName,
+        confirm_password: confirm,
+      });
       showAppView(user);
+      afterLogin(user);
       await loadResumes();
       await loadJobs();
       await loadApplications();
@@ -165,7 +194,9 @@ async function checkSession() {
   try {
     const res = await apiFetch("/api/auth/me");
     if (res.ok) {
-      showAppView(await res.json());
+      const user = await res.json();
+      showAppView(user);
+      afterLogin(user);
       await loadResumes();
       await loadJobs();
       await loadApplications();
@@ -576,13 +607,15 @@ function renderSearchResults(results, sources) {
     list.appendChild(li);
     return;
   }
-  const anySample = Object.values(sources).includes("sample");
-  if (anySample) {
+  const anySample = false;
+  const allUnavailable = Object.values(sources).length > 0 &&
+    Object.values(sources).every((s) => s === "unavailable");
+  if (allUnavailable) {
     const note = document.createElement("p");
     note.className = "hint";
     note.textContent =
-      "Sample data — no job-board API key is set, so these are sample listings, not live results. " +
-      "Set an Adzuna or JSearch key to search live boards.";
+      "No job-board API key is set, so no live results are available. " +
+      "Set an Adzuna or JSearch key to search live boards, or paste a job link instead.";
     list.appendChild(note);
   }
   results.forEach((job) => {
@@ -868,7 +901,34 @@ async function runMatch(event) {
       return;
     }
     const result = await res.json();
-    $("match-score").textContent = String(result.score);
+    $("match-score").textContent = String(result.score) +
+      (result.category ? " — " + result.category : "");
+    // Sprint 5: show the weighted breakdown + explanation, if present.
+    let breakdown = $("match-result").querySelector(".match-breakdown");
+    if (!breakdown) {
+      breakdown = document.createElement("div");
+      breakdown.className = "match-breakdown";
+      $("match-result").insertBefore(
+        breakdown, $("match-result").querySelector("h4"));
+    }
+    breakdown.textContent = "";
+    if (result.components) {
+      const parts = document.createElement("p");
+      parts.className = "muted";
+      parts.textContent =
+        "Skills " + result.components.skills + "% (40%) · " +
+        "Experience " + result.components.experience + "% (25%) · " +
+        "Responsibilities " + result.components.responsibilities + "% (20%) · " +
+        "Education " + result.components.education + "% (10%) · " +
+        "Preferred " + result.components.preferred + "% (5%).";
+      breakdown.appendChild(parts);
+    }
+    if (result.explanation) {
+      const expl = document.createElement("p");
+      expl.className = "muted";
+      expl.textContent = result.explanation + " " + (result.score_note || "");
+      breakdown.appendChild(expl);
+    }
     fillStringList($("match-strengths"), result.strengths, "No clear strengths found for this job.");
     fillStringList($("match-gaps"), result.gaps, "No gaps found — your resume covers this job well.");
 

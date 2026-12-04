@@ -38,6 +38,10 @@ _SECTION_HEADERS = {
     "education": ("education", "academic", "qualifications"),
     "skills": ("skills", "technical skills", "core skills", "competencies"),
     "summary": ("summary", "profile", "objective", "about"),
+    "certifications": ("certifications", "certification", "certificates",
+                        "licenses", "licences"),
+    "projects": ("projects", "personal projects", "key projects",
+                 "selected projects"),
 }
 
 _DATE_RE = re.compile(
@@ -61,7 +65,9 @@ def _clean_lines(text: str) -> list[str]:
 def _split_sections(lines: list[str]) -> dict[str, list[str]]:
     """Group lines under the section header they follow."""
     sections: dict[str, list[str]] = {"experience": [], "education": [],
-                                       "skills": [], "summary": [], "other": []}
+                                       "skills": [], "summary": [],
+                                       "certifications": [], "projects": [],
+                                       "other": []}
     current = "other"
     for line in lines:
         header = line.strip().rstrip(":").lower()
@@ -144,6 +150,8 @@ def _rule_based_parse(text: str) -> dict:
         "skills": skills,
         "experience": experience,
         "education": education,
+        "certifications": sections["certifications"],
+        "projects": sections["projects"],
         "summary": summary,
     }
 
@@ -161,6 +169,12 @@ def _validate_parsed(data) -> dict | None:
         education = []
     if not isinstance(summary, str):
         summary = ""
+    certifications = data.get("certifications")
+    projects = data.get("projects")
+    if not isinstance(certifications, list):
+        certifications = []
+    if not isinstance(projects, list):
+        projects = []
     clean_exp = []
     for job in experience:
         if not isinstance(job, dict):
@@ -176,6 +190,8 @@ def _validate_parsed(data) -> dict | None:
         "skills": [str(s) for s in skills],
         "experience": clean_exp,
         "education": [str(e) for e in education],
+        "certifications": [str(c) for c in certifications],
+        "projects": [str(p) for p in projects],
         "summary": summary,
     }
 
@@ -191,7 +207,8 @@ def parse_resume(text: str) -> dict:
             "You parse resumes into JSON. Return ONLY a JSON object with "
             "keys: skills (list of strings), experience (list of objects "
             "with title, company, dates, bullets), education (list of "
-            "strings), summary (one short string). Do not invent facts "
+            "strings), certifications (list of strings), projects (list "
+            "of strings), summary (one short string). Do not invent facts "
             "that are not in the resume text."
         )
         try:

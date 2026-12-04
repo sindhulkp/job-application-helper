@@ -92,8 +92,52 @@ def get_current_user(session: str | None = Cookie(default=None)) -> dict:
     user = db.get_user_by_id(row["user_id"])
     if user is None:
         raise HTTPException(status_code=401, detail="Invalid session")
-    return {"id": user["id"], "email": user["email"]}
+    return public_user(user)
 
 
 def public_user(user: dict) -> dict:
-    return {"id": user["id"], "email": user["email"]}
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "full_name": user.get("full_name") or "",
+    }
+
+
+# --- password recovery ------------------------------------------------------
+# Token-based reset, modelled on the session tokens above: the raw
+# token is returned once to the caller and only its SHA-256 is stored.
+# Tokens expire after 1 hour and are single-use. There is NO email
+# service in this app: without SMTP configuration the reset link
+# cannot be emailed, so the flow is dev/demo only — see README.md.
+# Tokens are never logged and never stored in plain text.
+
+RESET_TOKEN_HOURS = 1
+
+
+def create_password_reset_token(user_id: int) -> str:
+    """Create a reset row and return the raw token (once, to the caller)."""
+    token = secrets.token_urlsafe(32)
+    now = _now()
+    db.create_password_reset(
+        user_id,
+        _token_hash(token),
+        _iso(now),
+        _iso(now + timedelta(hours=RESET_TOKEN_HOURS)),
+    )
+    return token
+
+
+def consume_password_reset_token(token: str) -> dict | None:
+    """Validate a reset token and mark it used. Returns the reset row
+    (with user_id) on success, None when missing, expired, or used."""
+    if not token:
+        return None
+    row = db.get_password_reset_by_token_hash(_token_hash(token))
+    if row is None:
+        return None
+    if row.get("used_at"):
+        return None
+    if row["expires_at"] <= _iso(_now()):
+        return None
+    db.mark_password_reset_used(row["id"], _iso(_now()))
+    return row

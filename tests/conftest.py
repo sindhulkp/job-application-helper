@@ -30,7 +30,7 @@ def client():
     return TestClient(app)
 
 
-def signup(client, email=None):
+def signup(client, email=None, full_name="Test User"):
     """Sign up a fresh user; the client keeps the session cookie.
     Email defaults to a unique address: all tests share one temp DB,
     so a fixed address would collide after the first signup."""
@@ -38,7 +38,8 @@ def signup(client, email=None):
         email = f"user-{uuid.uuid4().hex[:8]}@example.com"
     res = client.post(
         "/api/auth/signup",
-        json={"email": email, "password": "password123"},
+        json={"email": email, "password": "password123",
+              "confirm_password": "password123", "full_name": full_name},
     )
     assert res.status_code == 201, res.text
     return res.json()
